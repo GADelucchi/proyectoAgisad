@@ -126,6 +126,7 @@ async function findMedicoRecetaById(idMedico) {
   const rows = await query(
     `SELECT
        m.id_medico,
+       m.id_usuario,
        m.nombre,
        m.apellido,
        m.tratamiento,

@@ -422,7 +422,17 @@ async function sendTurnoCanceladoEmail({ to, medico, paciente, fecha, hora, hora
 
 // ── Turnos: al paciente ("Responder" le escribe al profesional) ──────────
 
-async function sendTurnoConfirmadoPacienteEmail({ to, medico, paciente, fecha, hora, horaFin, clinica, tipoNombre }) {
+/**
+ * Cómo cancelar, en los mails del paciente: con el link firmado del turno
+ * (no hace falta iniciar sesión) o, si no lo hay, la pantalla de cancelar.
+ */
+function lineasCancelar(medico, linkGestion) {
+  return linkGestion
+    ? ['Para ver o cancelar tu turno (no hace falta iniciar sesión):', linkGestion]
+    : ['Si no vas a poder asistir, cancelalo para liberar el horario:', linkCancelar(medico?.id_medico)]
+}
+
+async function sendTurnoConfirmadoPacienteEmail({ to, medico, paciente, fecha, hora, horaFin, clinica, tipoNombre, linkGestion = null }) {
   const profesional = nombreProfesional(medico)
   await enviarMail({
     categoria: 'turno',
@@ -438,8 +448,7 @@ async function sendTurnoConfirmadoPacienteEmail({ to, medico, paciente, fecha, h
       tipoNombre ? `Tipo de turno: ${tipoNombre}` : null,
       ...lineasLugar(clinica),
       '',
-      'Si no vas a poder asistir, cancelalo para liberar el horario:',
-      linkCancelar(medico?.id_medico),
+      ...lineasCancelar(medico, linkGestion),
       '',
       'Para consultas sobre el turno, respondé este mail y le llega al profesional.',
       '',
@@ -476,7 +485,7 @@ async function sendTurnoCanceladoPacienteEmail({ to, medico, paciente, fecha, ho
   })
 }
 
-async function sendTurnoRecordatorioEmail({ to, medico, paciente, fecha, hora, horaFin, clinica }) {
+async function sendTurnoRecordatorioEmail({ to, medico, paciente, fecha, hora, horaFin, clinica, linkGestion = null }) {
   const profesional = nombreProfesional(medico)
   await enviarMail({
     categoria: 'turno',
@@ -491,8 +500,56 @@ async function sendTurnoRecordatorioEmail({ to, medico, paciente, fecha, hora, h
       `Horario: ${rangoHorario(hora, horaFin)}`,
       ...lineasLugar(clinica),
       '',
-      'Si no vas a poder asistir, cancelalo para liberar el horario:',
-      linkCancelar(medico?.id_medico),
+      ...lineasCancelar(medico, linkGestion),
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+// ── Reserva sin cuenta (link de reservas) ─────────────────────────────
+
+/** Código de 6 dígitos para confirmar el email antes de reservar sin cuenta. */
+async function sendCodigoReservaEmail({ to, codigo, medico, fecha, hora }) {
+  const profesional = nombreProfesional(medico)
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: `Tu código para reservar: ${codigo}`,
+    text: texto([
+      `Tu código para confirmar el turno con ${profesional} es:`,
+      '',
+      `    ${codigo}`,
+      '',
+      fecha && hora ? `Turno: ${fecha} a las ${hora} h` : null,
+      'El código vence en 10 minutos. Hasta que lo ingreses, el turno no queda reservado.',
+      '',
+      'Si no pediste este turno, ignorá este mail.',
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+// ── Avisos genéricos (campanita + mail) ────────────────────────────────
+
+/**
+ * Aviso corto: el mismo texto que la campanita, por mail. Lo usan los avisos
+ * al administrador y los del profesional que no tienen un mail propio
+ * (cambio de plan, membresía por vencer, tope de turnos).
+ * `link` es una ruta del frontend ("/medico?tab=configuracion") o una URL.
+ */
+async function sendAvisoEmail({ to, titulo, lineas = [], link = null, categoria = 'notificacion' }) {
+  const url = link ? (/^https?:\/\//.test(link) ? link : `${env.FRONTEND_URL}${link}`) : null
+  await enviarMail({
+    categoria,
+    to,
+    subject: titulo,
+    text: texto([
+      unaLinea(titulo),
+      '',
+      ...lineas,
+      ...(url ? ['', `Ver en Agisad: ${url}`] : []),
       '',
       '— Agisad',
     ]),
@@ -512,6 +569,8 @@ module.exports = {
   sendTurnoConfirmadoPacienteEmail,
   sendTurnoCanceladoPacienteEmail,
   sendTurnoRecordatorioEmail,
+  sendAvisoEmail,
+  sendCodigoReservaEmail,
   // Para tests
   _internals: { asunto, remitente, nombreProfesional, emailValido },
 }

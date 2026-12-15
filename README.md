@@ -140,6 +140,7 @@ El frontend requiere `VITE_API_BASE` apuntando a la API (`http://localhost:4000/
 | `RESEND_API_KEY` | API key de Resend (empieza con `re_`) | requerida fuera de `development` |
 | `MAIL_FROM` | Remitente de todos los mails (ej. `no-responder@agisad.ar`; el dominio tiene que estar verificado en Resend). El asunto lleva el tipo: `[Turno]`, `[Receta]`, `[Mensaje]` o `[Notificación]` | requerida fuera de `development` |
 | `APP_TIMEZONE`, `APP_LOCALE` | Zona horaria y locale | requeridas |
+| `ADMIN_NOTIF_EMAIL` | Mail que recibe los avisos del sistema (profesional nuevo, pedidos y cambios de plan). Los avisos también van a la campanita de todos los admins | opcional: sin ella, solo campanita |
 
 > `TRUST_PROXY` debe estar activo detrás de un proxy (Render, Nginx). Sin eso todas las requests comparten la misma IP y el rate limit se agota de forma global.
 
@@ -166,7 +167,8 @@ Todas las rutas cuelgan de `/api`. Entre paréntesis, los roles permitidos; "JWT
 **Auth** (`/api/auth`)
 
 - `POST /login` — con rate limit de intentos fallidos
-- `GET /me` (JWT)
+- `GET /me` (JWT) — incluye `guia_pendiente`: el panel profesional abre el recorrido de primera vez mientras sea `true` (solo profesionales registrados desde la migración 034)
+- `POST /guia-vista` (JWT) — el usuario terminó o salteó el recorrido
 - `POST /register/paciente` · `/register/medico` · `/register/gerente` · `/register/propietario`
 - `POST /forgot-password` · `POST /reset-password/:token`
 - `POST /verificar-email` · `POST /verificar-email/reenviar` — con rate limit
@@ -174,7 +176,7 @@ Todas las rutas cuelgan de `/api`. Entre paréntesis, los roles permitidos; "JWT
 **Médicos** (`/api/medicos`)
 
 - Públicas: `GET /` · `GET /:id_medico` · `GET /:id_medico/clinicas` · `GET /:id_medico/disponibilidad?id_clinica=&fecha=&duracion_minutos=` (slots de un día; cada slot trae `libre`, `bloqueado` y `excede_horario`) · `GET /:id_medico/disponibilidad-resumen?id_clinica=&desde=&hasta=&duracion_minutos=` (estado de cada día del rango, máx. 62 días; lo usa el calendario del paciente) · `GET /:id_medico/turnos-config`
-- Del médico autenticado (médico): `/me/clinicas` (GET, POST, PATCH/DELETE `/:id_clinica`) · `GET /me/disponibilidad` · `/me/turnos-config` (GET, PUT) · `/me/bloqueos` (GET, POST, PATCH/DELETE `/:id_excepcion`) · `GET /me/recetas-solicitudes` · `PATCH /me/recetas-solicitudes/:id_solicitud/estado` · `/me/mail-config` (GET, PUT) · `/me/tyc` (GET, POST)
+- Del médico autenticado (médico): `/me/clinicas` (GET, POST, PATCH/DELETE `/:id_clinica`) · `GET /me/disponibilidad` · `/me/turnos-config` (GET, PUT) · `/me/bloqueos` (GET, POST, PATCH/DELETE `/:id_excepcion`) · `GET /me/recetas-solicitudes` · `PATCH /me/recetas-solicitudes/:id_solicitud/estado` · `/me/mail-config` (GET, PUT) · `/me/tyc` (GET, POST) · `/me/link-reservas` (GET: el link propio, lo genera si falta; PUT `{ slug }`: lo personaliza, 409 si ya está tomado)
 
 **Turnos** (`/api/turnos`)
 
@@ -217,9 +219,26 @@ Todas las rutas cuelgan de `/api`. Entre paréntesis, los roles permitidos; "JWT
 - `GET /gerente?desde=&hasta=&id_clinica=&id_medico=` (gerente) — los turnos de sus clínicas activas, con desglose por profesional; una clínica ajena da 404
 - Sin fechas: el mes en curso completo. Máximo un año. Cada respuesta trae totales por estado (atendidos, ausentes, pasados sin marcar, próximos, cancelados por paciente o consultorio), tasas de asistencia y cancelación, online vs. agenda, horas, pacientes únicos y nuevos, la comparación con el período anterior de igual largo, la serie por día, semana o mes según el largo, y desgloses por día de la semana, horario, tipo de turno y consultorio. El panel lo exporta a CSV.
 
+**Link de reservas** (`/api/reservas`, públicas, con rate limit propio)
+
+- `GET /:slug` — perfil público del profesional (404 si no toma turnos online)
+- `POST /:slug/codigo` `{ turno, paciente, id_tyc }` — valida el horario y manda un código de 6 números por mail. Si el DNI ya tiene cuenta, el código va al email de esa cuenta y la respuesta solo trae el email enmascarado
+- `POST /:slug/confirmar` `{ token, codigo }` — crea el turno (y el paciente si es nuevo, sin contraseña). Máximo 5 intentos por código; vence a los 10 minutos
+- `GET /turno/:token` · `POST /turno/:token/cancelar` · `POST /turno/:token/crear-cuenta` — "Tu turno": el token es el link firmado que va en los mails del turno (180 días). No sirve como sesión
+
+**Notificaciones** (`/api/notificaciones`, JWT)
+
+- `GET /` · `GET /no-leidas` · `PATCH /leidas` · `PATCH /:id/leida` — la campanita
+- `/preferencias` (GET, PUT; médico) — por cada aviso, campanita y/o mail
+
+**Cambio de plan** (`/api/membresias/cambio`, médico)
+
+- `GET` (planes y pedido pendiente) · `POST { plan }` · `DELETE` (cancela el pendiente). En prueba gratis se aplica al instante; con plan pago queda pendiente hasta que lo apruebe un admin. Bajar de plan valida consultorios y asistentes activos
+
 **Admin** (`/api/admin`, solo admin)
 
 - `GET /usuarios?q=&rol=&suscripcion=` · `GET /usuarios/:id_usuario` · `GET /finanzas` · `POST /membresias/reactivar`
+- `GET /cambios-plan?estado=` · `POST /cambios-plan/:id/aprobar` · `POST /cambios-plan/:id/rechazar { motivo }`
 
 Los endpoints protegidos esperan `Authorization: Bearer <token>`.
 

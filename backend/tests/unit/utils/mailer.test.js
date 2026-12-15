@@ -151,6 +151,24 @@ describe('contenido de cada mail', () => {
     expect(lastMail().text).toContain('DNI paciente: N/D')
   })
 
+  it('turno: con link firmado el paciente cancela sin iniciar sesión', async () => {
+    const datos = { to: 'ana@x.com', medico: { ...medico, id_medico: 3 }, paciente, fecha: '20/10/2026', hora: '10:00', horaFin: '10:30' }
+    await mailer.sendTurnoConfirmadoPacienteEmail({ ...datos, linkGestion: 'https://agisad.test/turno/abc' })
+    expect(lastMail().text).toContain('Para ver o cancelar tu turno (no hace falta iniciar sesión):\nhttps://agisad.test/turno/abc')
+    expect(lastMail().text).not.toContain('/paciente/cancelar/')
+
+    await mailer.sendTurnoRecordatorioEmail({ ...datos, linkGestion: 'https://agisad.test/turno/abc' })
+    expect(lastMail().text).toContain('https://agisad.test/turno/abc')
+  })
+
+  it('código para reservar sin cuenta', async () => {
+    await mailer.sendCodigoReservaEmail({ to: 'ana@x.com', codigo: '042317', medico: { ...medico, tratamiento: 'Dr.' }, fecha: '20/12/2026', hora: '10:00' })
+    expect(lastMail().subject).toBe('[Turno] Tu código para reservar: 042317')
+    expect(lastMail().text).toContain('Tu código para confirmar el turno con Dr. Juan Gómez es:')
+    expect(lastMail().text).toContain('Turno: 20/12/2026 a las 10:00 h')
+    expect(lastMail().text).toContain('vence en 10 minutos')
+  })
+
   it('código de verificación', async () => {
     await mailer.sendVerificacionEmailCodigo({ to: 'a@x.com', codigo: '654321' })
     expect(lastMail().subject).toBe('[Notificación] Verificá tu email')

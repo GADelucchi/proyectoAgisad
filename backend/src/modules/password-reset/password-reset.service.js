@@ -57,7 +57,7 @@ async function resetPassword(rawToken, newPassword) {
   const passwordHash = await bcrypt.hash(newPassword, 10)
 
   await query(
-    `UPDATE usuarios SET password_hash = :passwordHash WHERE id_usuario = :idUsuario`,
+    `UPDATE usuarios SET password_hash = :passwordHash, password_definida = 1 WHERE id_usuario = :idUsuario`,
     { passwordHash, idUsuario: record.id_usuario }
   )
 

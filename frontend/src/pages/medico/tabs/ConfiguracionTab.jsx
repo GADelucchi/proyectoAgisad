@@ -11,6 +11,9 @@ import { asistentesApi } from '../../../services/asistentes.api'
 import SmartDateInput from '../../../components/ui/SmartDateInput'
 import SmartTimeInput from '../../../components/ui/SmartTimeInput'
 import { formatTime24h } from '../../../utils/dateFormat'
+import NotificacionesSeccion from './NotificacionesSeccion'
+import MembresiaSeccion from './MembresiaSeccion'
+import LinkReservasSeccion from './LinkReservasSeccion'
 import './ConfiguracionTab.css'
 
 const DIAS = ['Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab', 'Dom']
@@ -119,11 +122,8 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
   const [terminos, setTerminos] = useState('')
   const [terminosEstado, setTerminosEstado] = useState('')
   const [estadoCrud, setEstadoCrud] = useState('')
+  const [planesAbiertos, setPlanesAbiertos] = useState(false)
   const [guardandoClinica, setGuardandoClinica] = useState(false)
-  const [enviarRecetasMail, setEnviarRecetasMail] = useState(true)
-  const [notifTurnoNuevo, setNotifTurnoNuevo] = useState(true)
-  const [notifCancelacion, setNotifCancelacion] = useState(true)
-  const [estadoMailConfig, setEstadoMailConfig] = useState('')
 
   const [publicados, setPublicados] = useState({})
   const [adicional, setAdicional] = useState(null)
@@ -143,7 +143,6 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
       permiteTurnos ? medicosApi.getMyTurnosConfig().catch(() => null) : Promise.resolve(null),
     ])
 
-    const mailConfig = await medicosApi.getMyMailConfig().catch(() => null)
     const compartidos = permiteTurnos
       ? await consultoriosApi.listMios().catch(() => [])
       : []
@@ -164,9 +163,6 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
     setDuracion(String(turnosConfig?.duracion_turno_estandar || 30))
     setTiposTurno(tipos.length > 0 ? tipos : [turnoTipoFormBase()])
     setTerminos(tyc?.texto || '')
-    setEnviarRecetasMail(mailConfig?.enviar_recetas_mail !== false)
-    setNotifTurnoNuevo(mailConfig?.notif_turno_nuevo !== false)
-    setNotifCancelacion(mailConfig?.notif_cancelacion !== false)
     setBloqueoForm((prev) => ({
       ...prev,
       id_clinica: prev.id_clinica || clinics[0]?.id || '',
@@ -181,31 +177,14 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
       setDuracion('30')
       setTiposTurno([turnoTipoFormBase()])
       setTerminos('')
-      setEnviarRecetasMail(true)
-      setNotifTurnoNuevo(true)
-      setNotifCancelacion(true)
       setAdicional(null)
     })
   }, [idUsuario, permiteAsistentes, permiteTurnos])
 
+  // "Cambiar plan" desde otra sección abre las opciones de Membresía.
   function solicitarCambioMembresia() {
-    setEstadoCrud('Pronto vas a poder cambiar tu membresia desde este panel. Contacta administracion para gestion inmediata.')
-  }
-
-  async function guardarMailConfig() {
-    try {
-      const saved = await medicosApi.saveMyMailConfig({
-        enviar_recetas_mail: Boolean(enviarRecetasMail),
-        notif_turno_nuevo: Boolean(notifTurnoNuevo),
-        notif_cancelacion: Boolean(notifCancelacion),
-      })
-      setEnviarRecetasMail(saved?.enviar_recetas_mail !== false)
-      setNotifTurnoNuevo(saved?.notif_turno_nuevo !== false)
-      setNotifCancelacion(saved?.notif_cancelacion !== false)
-      setEstadoMailConfig('Configuracion guardada correctamente.')
-    } catch (err) {
-      setEstadoMailConfig(err?.message || 'No se pudo guardar la configuracion.')
-    }
+    setPlanesAbiertos(true)
+    document.getElementById('config-membresia')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   async function patchAsistentePermisos(idAsistente, permisos) {
@@ -552,80 +531,14 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
 
   return (
     <div className="config-tab">
-      <section className="config-section surface-raised">
-        <h3>Membresia</h3>
-        <p className="config-section-sub">Plan seleccionado actualmente para tu cuenta.</p>
-        <div className="config-asistente-row" style={{ marginBottom: 0 }}>
-          <div>
-            <strong>{planNombre}</strong>
-          </div>
-          <Button size="sm" variant="secondary" onClick={solicitarCambioMembresia}>Cambiar membresia</Button>
-        </div>
-      </section>
+      <MembresiaSeccion planNombre={planNombre} abierto={planesAbiertos} onAbrir={setPlanesAbiertos} />
 
-      <section className="config-section surface-raised">
-        <h3>Notificaciones</h3>
-        <p className="config-section-sub">Preferencias de notificaciones del profesional.</p>
-        <div className="config-asistente-row" style={{ marginBottom: 0 }}>
-          <div>
-            <strong>Enviar recetas al mail</strong>
-            <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Cuando esta opcion esta activa, recibis por mail los datos del paciente y lo solicitado.
-            </p>
-          </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.86rem' }}>
-            <input
-              type="checkbox"
-              checked={enviarRecetasMail}
-              onChange={(e) => setEnviarRecetasMail(e.target.checked)}
-            />
-            {enviarRecetasMail ? 'Activado' : 'Desactivado'}
-          </label>
-        </div>
-        <div className="config-asistente-row" style={{ marginBottom: 0, marginTop: '0.6rem' }}>
-          <div>
-            <strong>Notificación de turno nuevo</strong>
-            <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Te avisa por mail cuando se agenda un turno común (sin un tipo específico).
-            </p>
-          </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.86rem' }}>
-            <input
-              type="checkbox"
-              checked={notifTurnoNuevo}
-              onChange={(e) => setNotifTurnoNuevo(e.target.checked)}
-            />
-            {notifTurnoNuevo ? 'Activado' : 'Desactivado'}
-          </label>
-        </div>
-        <div className="config-asistente-row" style={{ marginBottom: 0, marginTop: '0.6rem' }}>
-          <div>
-            <strong>Notificación de cancelación</strong>
-            <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Te avisa por mail cuando un turno se cancela, sin importar el tipo.
-            </p>
-          </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.86rem' }}>
-            <input
-              type="checkbox"
-              checked={notifCancelacion}
-              onChange={(e) => setNotifCancelacion(e.target.checked)}
-            />
-            {notifCancelacion ? 'Activado' : 'Desactivado'}
-          </label>
-        </div>
-        <p style={{ margin: '0.6rem 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-          Para notificaciones por tipo de turno específico (ej: "Primera vez"), configuralas en
-          cada tipo dentro de "Configuracion general de turnos" más abajo.
-        </p>
-        <div style={{ marginTop: '0.7rem' }}>
-          <Button size="sm" onClick={guardarMailConfig}>Guardar configuración</Button>
-        </div>
-        {estadoMailConfig && <p className="config-terms-msg">{estadoMailConfig}</p>}
-      </section>
+      {permiteTurnos && <LinkReservasSeccion />}
+
+      <NotificacionesSeccion />
 
       {permiteTurnos && (
-      <section className="config-section surface-raised">
+      <section className="config-section surface-raised" data-guia="consultorios">
         <div className="config-section-header">
           <h3>Mis consultorios</h3>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -644,7 +557,7 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
             <strong>Publicar consultorios para alquiler</strong>
             {!adicional?.plan_habilita && (
               <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Tu plan actual no incluye este adicional. Está disponible desde el plan Medio en adelante.
+                Tu plan actual no incluye este adicional. Está disponible desde el plan Agenda en adelante.
               </p>
             )}
             {adicional?.plan_habilita && adicional?.estado === 'activo' && (
@@ -807,7 +720,7 @@ export default function ConfiguracionTab({ permiteTurnos = true, onConfigChange 
       )}
 
       {permiteTurnos && (
-      <section className="config-section surface-raised">
+      <section className="config-section surface-raised" data-guia="tipos-turno">
         <h3>Configuracion general de turnos</h3>
         <div className="config-turnos-header">
           <div className="form-group" style={{ minWidth: '280px', margin: 0 }}>

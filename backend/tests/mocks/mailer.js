@@ -13,4 +13,6 @@ module.exports = {
   sendTurnoRecordatorioEmail: jest.fn(async () => {}),
   sendSolicitudConsultorioEmail: jest.fn(async () => {}),
   sendSolicitudResueltaEmail: jest.fn(async () => {}),
+  sendAvisoEmail: jest.fn(async () => {}),
+  sendCodigoReservaEmail: jest.fn(async () => {}),
 }

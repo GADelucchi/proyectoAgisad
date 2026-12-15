@@ -4,6 +4,7 @@ jest.mock('../../../src/db/query', () => ({ query: jest.fn(), pool: { getConnect
 jest.mock('../../../src/modules/auth/auth.repository')
 jest.mock('../../../src/modules/auth/session')
 jest.mock('../../../src/modules/email-verification/email-verification.service')
+jest.mock('../../../src/modules/notificaciones/notificaciones.service')
 jest.mock('bcryptjs', () => ({
   hash: jest.fn(async (value) => `hash:${value}`),
   compare: jest.fn(async (plain, hashed) => hashed === `hash:${plain}`),
@@ -13,6 +14,7 @@ const { pool } = require('../../../src/db/query')
 const authRepo = require('../../../src/modules/auth/auth.repository')
 const session = require('../../../src/modules/auth/session')
 const emailVerification = require('../../../src/modules/email-verification/email-verification.service')
+const notificaciones = require('../../../src/modules/notificaciones/notificaciones.service')
 const { createFakeConnection, executedSql } = require('../../helpers/fakeConnection')
 const service = require('../../../src/modules/auth/auth.service')
 
@@ -191,6 +193,13 @@ describe('registerPaciente', () => {
   })
 })
 
+describe('marcarGuiaVista', () => {
+  it('apaga el recorrido de primera vez del usuario', async () => {
+    await service.marcarGuiaVista('100')
+    expect(authRepo.setGuiaInicioPendiente).toHaveBeenCalledWith(100, false)
+  })
+})
+
 describe('registerMedico', () => {
   const input = {
     email: 'doc@x.com', password: 'clave1234', nombre: 'Juan', apellido: 'Gómez', dni: '20111222',
@@ -225,6 +234,21 @@ describe('registerMedico', () => {
     const tipos = conn.execute.mock.calls.filter(([sql]) => sql.includes('INSERT INTO medico_tipos_turno'))
     expect(tipos.map(([, p]) => p.slice(1))).toEqual([['Seguimiento', 30], ['Primera vez', 60]])
     expect(emailVerification.emitirCodigo).toHaveBeenCalledWith(100, 'doc@x.com')
+    // El profesional nuevo ve el recorrido del panel al entrar.
+    expect(authRepo.setGuiaInicioPendiente).toHaveBeenCalledWith(100, true)
+    expect(notificaciones.avisarCuentaNueva).toHaveBeenCalledWith(expect.objectContaining({
+      rol: 'medico',
+      email: 'doc@x.com',
+      plan: 'medio',
+      especialidad: input.especialidad,
+    }))
+  })
+
+  it('si el registro falla no avisa al administrador', async () => {
+    const conn = registrationDb()
+    conn.execute.mockImplementationOnce(async () => { throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' }) })
+    await expect(service.registerMedico(input)).rejects.toMatchObject({ status: 409 })
+    expect(notificaciones.avisarCuentaNueva).not.toHaveBeenCalled()
   })
 
   describe('tratamiento (cómo se lo nombra en los mails)', () => {
@@ -344,6 +368,7 @@ describe('registerGerente', () => {
   it('crea gerente, clínica y vínculo', async () => {
     const conn = registrationDb()
     await expect(service.registerGerente(input)).resolves.toMatchObject({ rol: 'gerente', estado_onboarding: 'pendiente_membresia' })
+    expect(notificaciones.avisarCuentaNueva).toHaveBeenCalledWith(expect.objectContaining({ rol: 'gerente', clinica: input.clinica_nombre }))
 
     const sqls = executedSql(conn)
     expect(sqls).toEqual(expect.arrayContaining([
@@ -381,6 +406,7 @@ describe('registerPropietario', () => {
   it('crea el propietario con el plan "espacios" por defecto', async () => {
     const conn = registrationDb()
     await expect(service.registerPropietario(input)).resolves.toMatchObject({ rol: 'propietario', plan_solicitado: 'espacios' })
+    expect(notificaciones.avisarCuentaNueva).toHaveBeenCalledWith(expect.objectContaining({ rol: 'propietario', plan: 'espacios' }))
     expect(executedSql(conn)).toEqual(expect.arrayContaining([expect.stringContaining('INSERT INTO propietarios')]))
   })
 

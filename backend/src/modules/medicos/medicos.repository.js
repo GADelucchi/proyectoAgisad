@@ -776,6 +776,7 @@ async function deleteBloqueo(idExcepcion) {
 }
 
 module.exports = {
+  VISIBLE_EN_BUSCADOR,
   listMedicos,
   findDisponibilidadByMedicoClinicaDia,
   findExtraDisponibilidadByMedicoClinicaFecha,

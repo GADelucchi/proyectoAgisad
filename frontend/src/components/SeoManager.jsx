@@ -46,6 +46,9 @@ const SEO_BY_PATH = {
 
 const PREFIJOS_PRIVADOS = [
   { prefijo: '/nueva-password', title: `Nueva contraseña | ${SITE_NAME}` },
+  // Links de reserva y de gestión de turno: son de cada profesional/paciente, no se indexan.
+  { prefijo: '/reservar', title: `Reservá tu turno | ${SITE_NAME}` },
+  { prefijo: '/turno', title: `Tu turno | ${SITE_NAME}` },
   { prefijo: '/paciente', title: `Panel de paciente | ${SITE_NAME}` },
   { prefijo: '/medico', title: `Panel médico | ${SITE_NAME}` },
   { prefijo: '/asistente', title: `Panel de asistente | ${SITE_NAME}` },

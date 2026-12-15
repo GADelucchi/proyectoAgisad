@@ -266,7 +266,7 @@ async function findTipoTurnoById(idTipoTurno, idMedico) {
 
 async function findMedicoNotifInfoById(idMedico) {
   const rows = await query(
-    `SELECT m.id_medico, m.nombre, m.apellido, m.tratamiento, u.email,
+    `SELECT m.id_medico, m.id_usuario, m.nombre, m.apellido, m.tratamiento, u.email,
             COALESCE(m.notif_turno_nuevo, 1) AS notif_turno_nuevo,
             COALESCE(m.notif_cancelacion, 1) AS notif_cancelacion
      FROM medicos m

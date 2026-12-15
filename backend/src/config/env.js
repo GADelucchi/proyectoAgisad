@@ -81,6 +81,9 @@ const env = {
   FRONTEND_URL: requiredString('FRONTEND_URL'),
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
+  // A dónde llegan los avisos para el administrador (profesional nuevo, cambio de plan).
+  // Sin valor, los avisos quedan solo en la campanita del admin.
+  ADMIN_NOTIF_EMAIL: process.env.ADMIN_NOTIF_EMAIL,
   APP_TIMEZONE: requiredString('APP_TIMEZONE'),
   APP_LOCALE: requiredString('APP_LOCALE'),
   CORS_ALLOWED_ORIGINS: requiredString('CORS_ALLOWED_ORIGINS'),

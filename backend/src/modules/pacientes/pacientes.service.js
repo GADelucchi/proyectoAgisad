@@ -23,6 +23,8 @@ const {
 } = require('./pacientes.repository')
 const { listTurnosByPaciente } = require('../turnos/turnos.repository')
 const { sendRecetaSolicitudEmail, sendPacienteMensajeEmail } = require('../../utils/mailer')
+const reservasRepo = require('../reservas/reservas.repository')
+const notificaciones = require('../notificaciones/notificaciones.service')
 const { assertMembershipNotExpiredByMedicoId } = require('../membresias/membresias.service')
 const { registerPaciente } = require('../auth/auth.service')
 const acceso = require('../acceso/acceso.service')
@@ -105,6 +107,8 @@ async function createPacienteManual({ fields = {}, requesterIdUsuario, requester
     })),
   }, { requireAceptaTyc: false, autoVerificarEmail: true })
 
+  // Nunca eligió contraseña: el link de su turno le ofrece "Crear mi cuenta".
+  await reservasRepo.marcarPasswordPendiente(idUsuario)
   const creado = await findPacienteByUserId(idUsuario)
   await upsertPacienteVinculo({ idPaciente: creado.id_paciente, idMedico, idClinica })
 
@@ -368,6 +372,14 @@ async function solicitarReceta({ idMedico, tipo, items, requesterIdUsuario, requ
     enviadoAEmail: medico.email,
   })
 
+  await notificaciones.notificar({
+    idUsuario: medico.id_usuario,
+    tipo: 'receta',
+    titulo: `${tipoReceta === 'urgente' ? 'Receta urgente' : 'Pedido de receta'}: ${paciente.nombre} ${paciente.apellido}`,
+    cuerpo: normalizedItems.map((i) => i.medicamento).join(', '),
+    link: '/medico?tab=recetas',
+  })
+
   if (medico.enviar_recetas_mail !== 0) {
     await sendRecetaSolicitudEmail({
       to: medico.email,
@@ -419,13 +431,23 @@ async function solicitarMensaje({ idMedico, asunto, mensaje, requesterIdUsuario,
     enviadoAEmail: medico.email,
   })
 
-  await sendPacienteMensajeEmail({
-    to: medico.email,
-    medico,
-    paciente,
-    asunto: asuntoClean,
-    mensaje: mensajeClean,
+  await notificaciones.notificar({
+    idUsuario: medico.id_usuario,
+    tipo: 'mensaje',
+    titulo: `Mensaje de ${paciente.nombre} ${paciente.apellido}`,
+    cuerpo: asuntoClean,
+    link: '/medico?tab=pacientes',
   })
+
+  if (await notificaciones.quiereMail(medico.id_usuario, 'mensaje')) {
+    await sendPacienteMensajeEmail({
+      to: medico.email,
+      medico,
+      paciente,
+      asunto: asuntoClean,
+      mensaje: mensajeClean,
+    })
+  }
 
   return insert
 }

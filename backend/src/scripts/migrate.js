@@ -44,6 +44,10 @@ const MIGRATIONS = [
   '028_planes_limites_y_nombres.sql',
   '029_turnos_origen_y_recordatorios.sql',
   '030_medicos_tratamiento.sql',
+  '031_notificaciones.sql',
+  '032_membresia_cambios.sql',
+  '033_link_reservas.sql',
+  '034_guia_inicio.sql',
 ]
 
 async function ensureLogTable(conn) {

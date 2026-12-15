@@ -1,5 +1,6 @@
 const { Router } = require('express')
 const medicosController = require('./medicos.controller')
+const reservasController = require('../reservas/reservas.controller')
 const { requireAuth, requireRoles } = require('../../middlewares/auth.middleware')
 
 const router = Router()
@@ -25,6 +26,9 @@ router.get('/:id_medico', medicosController.getMedico)
 router.get('/:id_medico/disponibilidad', medicosController.getDisponibilidad)
 router.get('/:id_medico/disponibilidad-resumen', medicosController.getResumenDisponibilidad)
 router.get('/:id_medico/turnos-config', medicosController.getTurnosConfigByMedico)
+// Link de reservas propio (Configuración → Tu link de reservas).
+router.get('/me/link-reservas', requireAuth, requireRoles('medico'), reservasController.getMiLink)
+router.put('/me/link-reservas', requireAuth, requireRoles('medico'), reservasController.guardarMiLink)
 router.get('/me/tyc', requireAuth, requireRoles('medico'), medicosController.getMyTyc)
 router.post('/me/tyc', requireAuth, requireRoles('medico'), medicosController.saveMyTyc)
 

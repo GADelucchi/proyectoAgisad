@@ -39,6 +39,8 @@ const PanelAdminPage      = lazy(() => import('./pages/admin/PanelAdminPage'))
 const PanelGerentePage    = lazy(() => import('./pages/gerente/PanelGerentePage'))
 const PanelPropietarioPage = lazy(() => import('./pages/propietario/PanelPropietarioPage'))
 const ConsultoriosPublicosPage = lazy(() => import('./pages/medico/ConsultoriosPublicosPage'))
+const ReservarPage        = lazy(() => import('./pages/public/ReservarPage'))
+const TurnoGestionPage    = lazy(() => import('./pages/public/TurnoGestionPage'))
 
 export default function App() {
   return (
@@ -65,6 +67,9 @@ export default function App() {
                 <Route path="/contacto"    element={<ContactoPage />} />
                 <Route path="/terminos"    element={<TerminosPage />} />
                 <Route path="/privacidad"  element={<PrivacidadPage />} />
+                {/* Link de reservas propio de cada profesional y "Tu turno" (link del mail): sin cuenta. */}
+                <Route path="/reservar/:slug" element={<ReservarPage />} />
+                <Route path="/turno/:token"   element={<TurnoGestionPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
               <Route element={<PacienteLayout />}>

@@ -28,7 +28,22 @@ const verificacionRateLimiter = rateLimit({
   },
 })
 
+// Reserva sin cuenta: pedir código, confirmar, cancelar y crear cuenta.
+const reservasRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    console.warn(`[rate-limit] reservas 429 ip=${req.ip}`)
+    res.status(429).json({
+      message: 'Demasiados intentos. Esperá unos minutos y volvé a intentar.',
+    })
+  },
+})
+
 module.exports = {
   loginFailedAttemptsLimiter,
   verificacionRateLimiter,
+  reservasRateLimiter,
 }

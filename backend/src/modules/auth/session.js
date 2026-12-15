@@ -22,6 +22,8 @@ function buildUserPayload(user) {
 
   return {
     ...buildTokenPayload(user),
+    // El panel muestra el recorrido de primera vez mientras sea true.
+    guia_pendiente: Boolean(Number(user.guia_inicio_pendiente)),
     membresia: {
       id_membresia: user.id_membresia || null,
       plan_codigo: user.plan_codigo || null,

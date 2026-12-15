@@ -37,6 +37,22 @@ describe('requireAuth', () => {
     expect(next).toHaveBeenCalledWith()
     expect(req.user).toMatchObject({ idUsuario: 7, rol: 'medico' })
   })
+
+  it('no acepta el link firmado de un turno como sesión', () => {
+    const { firmarGestion } = require('../../../src/modules/reservas/gestion-token')
+    const req = { headers: { authorization: `Bearer ${firmarGestion(900)}` } }
+    const next = run(requireAuth, req)
+    expect(next.mock.calls[0][0].status).toBe(401)
+    expect(req.user).toBeUndefined()
+  })
+
+  it('rechaza tokens sin usuario o sin rol', () => {
+    for (const payload of [{ rol: 'medico' }, { idUsuario: 7 }, { idUsuario: 7, rol: 'medico', p: 'otro' }]) {
+      const token = jwt.sign(payload, process.env.JWT_SECRET)
+      const next = run(requireAuth, { headers: { authorization: `Bearer ${token}` } })
+      expect(next.mock.calls[0][0].status).toBe(401)
+    }
+  })
 })
 
 describe('requireRoles', () => {

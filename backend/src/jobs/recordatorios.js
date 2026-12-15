@@ -12,6 +12,7 @@
 const turnosRepo = require('../modules/turnos/turnos.repository')
 const { assertMembershipNotExpiredByMedicoId } = require('../modules/membresias/membresias.service')
 const { sendTurnoRecordatorioEmail } = require('../utils/mailer')
+const { linkGestion } = require('../modules/reservas/gestion-token')
 
 const INTERVALO_MS = 10 * 60 * 1000
 const HORA_DESDE = 9
@@ -34,7 +35,7 @@ async function planPermiteRecordatorios(idMedico) {
 
 async function enviarUno(idTurno) {
   const resumen = await turnosRepo.findTurnoResumenById(idTurno)
-  if (!resumen?.paciente_email) return false
+  if (!resumen?.paciente_email || String(resumen.paciente_email).endsWith('@sin-email.local')) return false
   const medico = await turnosRepo.findMedicoNotifInfoById(Number(resumen.id_medico))
 
   await sendTurnoRecordatorioEmail({
@@ -50,6 +51,7 @@ async function enviarUno(idTurno) {
       link: resumen.clinica_link,
       ciudad: resumen.clinica_ciudad,
     },
+    linkGestion: linkGestion(idTurno),
   })
   return true
 }

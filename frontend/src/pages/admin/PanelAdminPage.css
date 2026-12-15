@@ -207,3 +207,66 @@
     grid-template-columns: 1fr;
   }
 }
+/* Solicitudes de cambio de plan */
+.admin-cambios {
+  margin-bottom: 1rem;
+  border-left: 3px solid var(--warning);
+}
+
+.admin-cambios-msg {
+  margin: 0 0 0.75rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.admin-cambios-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0 !important;
+}
+
+.admin-cambio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+}
+
+.admin-cambio + .admin-cambio {
+  border-top: 1px solid var(--border);
+}
+
+.admin-cambio-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.admin-cambio-info > strong {
+  color: var(--text-primary);
+  font-size: 0.95rem;
+}
+
+.admin-cambio-fecha {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.admin-cambio-acciones {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.admin-cambio-rechazo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1 1 280px;
+  max-width: 420px;
+}

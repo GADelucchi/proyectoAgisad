@@ -71,9 +71,28 @@ export function AuthProvider({ children }) {
     localStorage.setItem(STORAGE_KEYS.token, token);
   }
 
+  // Vuelve a leer la sesión (ej. después de un cambio de plan que se aplica en el momento).
+  async function refrescarSesion() {
+    const user = await authApi.me();
+    const normalized = normalizeUserForUi(user);
+    setUsuario(normalized);
+    localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(normalized));
+    return normalized;
+  }
+
+  // Cambia datos de la sesión ya cargada sin ir al backend (ej. la guía ya vista).
+  function actualizarUsuario(cambios) {
+    setUsuario((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...cambios };
+      localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(next));
+      return next;
+    });
+  }
+
   return (
     <AuthContext.Provider
-      value={{ usuario, login, logout, completarSesion }}
+      value={{ usuario, login, logout, completarSesion, refrescarSesion, actualizarUsuario }}
     >
       {children}
     </AuthContext.Provider>

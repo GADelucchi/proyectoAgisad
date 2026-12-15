@@ -1,7 +1,8 @@
 import { Link, useNavigate } from "react-router-dom";
 import ThemeToggle from "../ui/ThemeToggle";
 import { useAuth } from "../../context/AuthContext";
-import { LogOut, Bell } from "lucide-react";
+import { LogOut } from "lucide-react";
+import NotificacionesBell from "./NotificacionesBell";
 import "./Navbar.css";
 
 export default function Navbar({ titulo, subtitulo, tituloTo, acciones }) {
@@ -41,9 +42,8 @@ export default function Navbar({ titulo, subtitulo, tituloTo, acciones }) {
         <ThemeToggle />
         {usuario && (
           <>
-            <button className="navbar-icon-btn" title="Notificaciones">
-              <Bell size={18} />
-            </button>
+            {/* Los pacientes no reciben avisos en la campanita: les llegan por mail. */}
+            {usuario.rol !== "paciente" && <NotificacionesBell />}
             <button
               className="navbar-icon-btn"
               title="Cerrar sesión"

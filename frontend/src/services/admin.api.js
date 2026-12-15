@@ -12,4 +12,7 @@ export const adminApi = {
   getUsuarioDetalle: (idUsuario) => api.get(`/admin/usuarios/${idUsuario}`),
   getFinanzas: () => api.get('/admin/finanzas'),
   reactivateMembership: (payload) => api.post('/admin/membresias/reactivar', payload),
+  listCambiosPlan: (estado = 'pendiente') => api.get(`/admin/cambios-plan?estado=${encodeURIComponent(estado)}`),
+  aprobarCambioPlan: (idCambio) => api.post(`/admin/cambios-plan/${encodeURIComponent(idCambio)}/aprobar`),
+  rechazarCambioPlan: (idCambio, motivo) => api.post(`/admin/cambios-plan/${encodeURIComponent(idCambio)}/rechazar`, { motivo }),
 }

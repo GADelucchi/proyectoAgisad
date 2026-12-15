@@ -69,6 +69,11 @@ describe('buildUserPayload', () => {
     expect(membresia.limite_consultorios).toBe(0)
   })
 
+  it('avisa si el recorrido de primera vez está pendiente', () => {
+    expect(buildUserPayload(medico).guia_pendiente).toBe(false)
+    expect(buildUserPayload({ ...medico, guia_inicio_pendiente: 1 }).guia_pendiente).toBe(true)
+  })
+
   it('marca la membresía vencida solo para roles que pagan', () => {
     expect(buildUserPayload({ ...medico, membresia_activa_vigente: 0 }).membresia.membresia_vencida).toBe(true)
     expect(buildUserPayload({ ...medico, rol: 'paciente', membresia_activa_vigente: 0 }).membresia.membresia_vencida).toBe(false)

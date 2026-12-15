@@ -159,6 +159,13 @@ describe('SeoManager', () => {
     expect(seo.description).toMatch(/Agisad es el sistema/)
   })
 
+  it('el link de reservas y el de "Tu turno" tienen título y no se indexan', () => {
+    expect(renderAt('/reservar/juan-perez').robots).toBe('noindex, follow')
+    expect(document.title).toBe('Reservá tu turno | Agisad')
+    expect(renderAt('/turno/abc.def').robots).toBe('noindex, follow')
+    expect(document.title).toBe('Tu turno | Agisad')
+  })
+
   it('las rutas desconocidas se titulan como no encontradas', () => {
     renderAt('/cualquier-cosa')
     expect(document.title).toBe('Página no encontrada | Agisad')

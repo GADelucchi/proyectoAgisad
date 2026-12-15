@@ -3,6 +3,7 @@ jest.mock('../../../src/modules/acceso/acceso.repository')
 jest.mock('../../../src/modules/turnos/turnos.repository')
 jest.mock('../../../src/modules/membresias/membresias.service')
 jest.mock('../../../src/modules/auth/auth.service')
+jest.mock('../../../src/modules/reservas/reservas.repository')
 jest.mock('../../../src/utils/mailer', () => require('../../mocks/mailer'))
 
 const repo = require('../../../src/modules/pacientes/pacientes.repository')
@@ -10,6 +11,7 @@ const accesoRepo = require('../../../src/modules/acceso/acceso.repository')
 const turnosRepo = require('../../../src/modules/turnos/turnos.repository')
 const membresias = require('../../../src/modules/membresias/membresias.service')
 const authService = require('../../../src/modules/auth/auth.service')
+const reservasRepo = require('../../../src/modules/reservas/reservas.repository')
 const mailer = require('../../../src/utils/mailer')
 const HttpError = require('../../../src/utils/httpError')
 const service = require('../../../src/modules/pacientes/pacientes.service')
@@ -111,6 +113,8 @@ describe('createPacienteManual', () => {
   it('si es nuevo lo registra sin TyC, con email auto-verificado y clave aleatoria', async () => {
     await expect(service.createPacienteManual({ ...medico, fields })).resolves.toMatchObject({ id_paciente: 70, ya_existia: false })
 
+    // Nunca eligió contraseña: el link de su turno le ofrece "Crear mi cuenta".
+    expect(reservasRepo.marcarPasswordPendiente).toHaveBeenCalledWith(99)
     const [datos, opciones] = authService.registerPaciente.mock.calls[0]
     expect(datos).toMatchObject({ email: 'paciente.30111222@sin-email.local', dni: '30111222', nombre: 'Ana', apellido: 'Paz' })
     expect(datos.password).toMatch(/^[0-9a-f]{32}Aa1$/)

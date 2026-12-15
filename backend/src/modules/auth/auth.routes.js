@@ -9,6 +9,7 @@ const router = Router()
 
 router.post('/login', loginFailedAttemptsLimiter, authController.login)
 router.get('/me', requireAuth, authController.me)
+router.post('/guia-vista', requireAuth, authController.guiaVista)
 router.post('/register/paciente', authController.registerPaciente)
 router.post('/register/medico', authController.registerMedico)
 router.post('/register/gerente', authController.registerGerente)

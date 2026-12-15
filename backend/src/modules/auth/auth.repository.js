@@ -11,6 +11,7 @@ async function findUserByEmail(email) {
        u.password_hash,
        u.email_verificado,
        u.activo,
+       u.guia_inicio_pendiente,
        r.nombre AS rol,
        ms.id_membresia,
        ms.es_trial,
@@ -73,6 +74,7 @@ async function findUserById(idUsuario) {
        u.password_hash,
        u.email_verificado,
        u.activo,
+       u.guia_inicio_pendiente,
        r.nombre AS rol,
        ms.id_membresia,
        ms.es_trial,
@@ -125,6 +127,14 @@ async function findUserById(idUsuario) {
   return rows[0] || null
 }
 
+/** Recorrido de primera vez: 1 = mostrarlo al entrar, 0 = ya lo vio o lo salteó. */
+async function setGuiaInicioPendiente(idUsuario, pendiente) {
+  await query(
+    'UPDATE usuarios SET guia_inicio_pendiente = :pendiente WHERE id_usuario = :idUsuario',
+    { idUsuario, pendiente: pendiente ? 1 : 0 },
+  )
+}
+
 async function findRoleIdByName(roleName) {
   const rows = await query('SELECT id_rol FROM roles WHERE nombre = :roleName LIMIT 1', { roleName })
   return rows[0]?.id_rol || null
@@ -153,4 +163,5 @@ module.exports = {
   findRoleIdByName,
   existsUsername,
   updateUltimoLogin,
+  setGuiaInicioPendiente,
 }

@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Compass } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { medicosApi } from '../../services/medicos.api'
+import { authApi } from '../../services/auth.api'
+import GuiaInicio from '../../components/guia/GuiaInicio'
+import { pasosParaMedico } from '../../components/guia/pasosMedico'
+import Button from '../../components/ui/Button'
 import { formatDateDdMmYyyy } from '../../utils/dateFormat'
 import AgendaTab       from './tabs/AgendaTab'
 import ConfiguracionTab from './tabs/ConfiguracionTab'
@@ -20,12 +26,28 @@ const TABS = [
 ]
 
 export default function PanelMedicoPage() {
-  const { usuario } = useAuth()
-  const [tab, setTab] = useState('agenda')
+  const { usuario, actualizarUsuario } = useAuth()
+  // La pestaña vive en la URL (?tab=...) para que los avisos de la campanita
+  // puedan llevar directo a Agenda, Recetas, Configuración, etc.
+  const [searchParams, setSearchParams] = useSearchParams()
   const hoy = formatDateDdMmYyyy(new Date())
   const [kpis, setKpis] = useState({ turnos: 0, tiposConfigurados: 0, libres: 0, fechaLabel: hoy })
   const isMedico = usuario?.rol === 'medico'
   const permiteTurnos = Boolean(usuario?.membresia?.permite_turnos)
+  const pedida = searchParams.get('tab')
+  const tabValida = TABS.some((t) => t.id === pedida) ? pedida : 'agenda'
+  const tab = !permiteTurnos && ['agenda', 'historial'].includes(tabValida) ? 'pacientes' : tabValida
+  // Recorrido de primera vez: se abre solo para el profesional recién registrado.
+  const [guiaAbierta, setGuiaAbierta] = useState(() => isMedico && Boolean(usuario?.guia_pendiente))
+  const pasosGuia = useMemo(() => pasosParaMedico({ permiteTurnos }), [permiteTurnos])
+
+  const setTab = useCallback((id) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('tab', id)
+      return next
+    }, { replace: true })
+  }, [setSearchParams])
 
   const cargarTiposTurno = useCallback(async () => {
     if (!isMedico || !usuario?.idUsuario || !permiteTurnos) return
@@ -48,11 +70,14 @@ export default function PanelMedicoPage() {
     cargarTiposTurno()
   }, [cargarTiposTurno])
 
-  useEffect(() => {
-    if (!permiteTurnos && ['agenda', 'historial'].includes(tab)) {
-      setTab('pacientes')
+  const cerrarGuia = useCallback(() => {
+    setGuiaAbierta(false)
+    if (usuario?.guia_pendiente) {
+      actualizarUsuario({ guia_pendiente: false })
+      // Si falla, se vuelve a ofrecer en el próximo ingreso: no hace falta avisar.
+      authApi.marcarGuiaVista().catch(() => {})
     }
-  }, [permiteTurnos, tab])
+  }, [usuario?.guia_pendiente, actualizarUsuario])
 
   return (
     <div className="panel-medico">
@@ -62,6 +87,11 @@ export default function PanelMedicoPage() {
           <h1>Panel — {usuario?.nombre}</h1>
           <p style={{ margin: 0, textTransform: 'capitalize' }}>Hoy, {hoy}</p>
         </div>
+        {isMedico && (
+          <Button size="sm" variant="ghost" data-guia="ver-recorrido" onClick={() => setGuiaAbierta(true)}>
+            <Compass size={15} aria-hidden="true" /> Ver recorrido
+          </Button>
+        )}
       </div>
 
       {/* KPIs */}
@@ -81,7 +111,7 @@ export default function PanelMedicoPage() {
       </div>
 
       {/* Tabs */}
-      <div className="panel-tabs">
+      <div className="panel-tabs" data-guia="pestanas">
         {TABS.map(t => (
           (t.id !== 'agenda' && t.id !== 'historial') || permiteTurnos ? (
           <button
@@ -96,7 +126,7 @@ export default function PanelMedicoPage() {
       </div>
 
       {/* Contenido */}
-      <div className="panel-tab-content">
+      <div className="panel-tab-content" data-guia="contenido">
         {tab === 'agenda'        && permiteTurnos && <AgendaTab onResumenDia={recibirResumenAgenda} />}
         {tab === 'recetas'       && <RecetasTab />}
         {tab === 'configuracion' && <ConfiguracionTab permiteTurnos={permiteTurnos} onConfigChange={cargarTiposTurno} />}
@@ -104,6 +134,8 @@ export default function PanelMedicoPage() {
         {tab === 'historial'     && permiteTurnos && <HistorialTab />}
         {tab === 'reportes'      && <ReporteEstadisticas modo="medico" />}
       </div>
+
+      {guiaAbierta && <GuiaInicio pasos={pasosGuia} onCambiarTab={setTab} onCerrar={cerrarGuia} />}
     </div>
   )
 }

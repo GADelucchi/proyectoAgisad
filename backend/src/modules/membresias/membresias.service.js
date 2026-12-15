@@ -226,6 +226,7 @@ module.exports = {
   normalizePlanCode,
   validarPlanRegistrable,
   getCurrentMembershipByUserId,
+  getGerenteCoveredMembershipByUserId,
   findUserIdByMedicoId,
   assertUserFeatureByUserId,
   assertMedicoFeatureByMedicoId,

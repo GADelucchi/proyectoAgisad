@@ -21,6 +21,9 @@ const SERVICES = {
   gerentes: '../../src/modules/gerentes/gerentes.service',
   consultorios: '../../src/modules/consultorios/consultorios.service',
   reportes: '../../src/modules/reportes/reportes.service',
+  notificaciones: '../../src/modules/notificaciones/notificaciones.service',
+  cambioPlan: '../../src/modules/membresias/cambio-plan.service',
+  reservas: '../../src/modules/reservas/reservas.service',
 }
 jest.mock('../../src/modules/auth/auth.service')
 jest.mock('../../src/modules/password-reset/password-reset.service')
@@ -33,6 +36,9 @@ jest.mock('../../src/modules/admin/admin.service')
 jest.mock('../../src/modules/gerentes/gerentes.service')
 jest.mock('../../src/modules/consultorios/consultorios.service')
 jest.mock('../../src/modules/reportes/reportes.service')
+jest.mock('../../src/modules/notificaciones/notificaciones.service')
+jest.mock('../../src/modules/membresias/cambio-plan.service')
+jest.mock('../../src/modules/reservas/reservas.service')
 
 const request = require('supertest')
 const HttpError = require('../../src/utils/httpError')
@@ -56,6 +62,7 @@ const ROUTES = [
   // auth
   { method: 'post', path: '/api/auth/login', roles: PUBLIC, body: { email: 'a@x.com', password: 'p' }, service: ['auth', 'login'], args: () => [{ email: 'a@x.com', password: 'p' }] },
   { method: 'get', path: '/api/auth/me', roles: ANY, service: ['auth', 'getCurrentUser'], args: () => [10] },
+  { method: 'post', path: '/api/auth/guia-vista', roles: ANY, status: 204, service: ['auth', 'marcarGuiaVista'], args: () => [10] },
   { method: 'post', path: '/api/auth/register/paciente', roles: PUBLIC, body: { a: 1 }, status: 201, service: ['auth', 'registerPaciente'], args: () => [{ a: 1 }] },
   { method: 'post', path: '/api/auth/register/medico', roles: PUBLIC, body: { a: 1 }, status: 201, service: ['auth', 'registerMedico'], args: () => [{ a: 1 }] },
   { method: 'post', path: '/api/auth/register/gerente', roles: PUBLIC, body: { a: 1 }, status: 201, service: ['auth', 'registerGerente'], args: () => [{ a: 1 }] },
@@ -142,6 +149,32 @@ const ROUTES = [
   // reportes
   { method: 'get', path: `/api/reportes/medico?desde=${DESDE}&hasta=${HASTA}`, roles: ['medico'], service: ['reportes', 'reporteMedico'], args: (r) => [{ ...who(r), desde: DESDE, hasta: HASTA }] },
   { method: 'get', path: `/api/reportes/gerente?desde=${DESDE}&hasta=${HASTA}&id_clinica=11&id_medico=3`, roles: ['gerente'], service: ['reportes', 'reporteGerente'], args: (r) => [{ ...who(r), desde: DESDE, hasta: HASTA, idClinica: '11', idMedico: '3' }] },
+
+  // notificaciones (campanita)
+  { method: 'get', path: '/api/notificaciones?limite=10', roles: ANY, service: ['notificaciones', 'listarMias'], args: (r) => [{ ...who(r), limite: '10' }] },
+  { method: 'get', path: '/api/notificaciones/no-leidas', roles: ANY, service: ['notificaciones', 'contarMias'], args: (r) => [who(r)] },
+  { method: 'patch', path: '/api/notificaciones/leidas', roles: ANY, service: ['notificaciones', 'marcarTodas'], args: (r) => [who(r)] },
+  { method: 'patch', path: '/api/notificaciones/7/leida', roles: ANY, service: ['notificaciones', 'marcarLeida'], args: (r) => [{ ...who(r), idNotificacion: '7' }] },
+  { method: 'get', path: '/api/notificaciones/preferencias', roles: ['medico'], service: ['notificaciones', 'getPreferencias'], args: (r) => [who(r)] },
+  { method: 'put', path: '/api/notificaciones/preferencias', roles: ['medico'], body: { preferencias: [{ tipo: 'plan', mail: false }] }, service: ['notificaciones', 'guardarPreferencias'], args: (r) => [{ ...who(r), preferencias: [{ tipo: 'plan', mail: false }] }] },
+
+  // cambio de plan
+  { method: 'get', path: '/api/membresias/cambio', roles: ['medico'], service: ['cambioPlan', 'getEstado'], args: (r) => [who(r)] },
+  { method: 'post', path: '/api/membresias/cambio', roles: ['medico'], body: { plan: 'profesional' }, status: 201, service: ['cambioPlan', 'solicitar'], args: (r) => [{ ...who(r), plan: 'profesional' }] },
+  { method: 'delete', path: '/api/membresias/cambio', roles: ['medico'], service: ['cambioPlan', 'cancelar'], args: (r) => [who(r)] },
+  { method: 'get', path: '/api/admin/cambios-plan?estado=todos', roles: ['admin'], service: ['cambioPlan', 'listarParaAdmin'], args: () => [{ estado: 'todos' }] },
+  { method: 'post', path: '/api/admin/cambios-plan/5/aprobar', roles: ['admin'], service: ['cambioPlan', 'aprobar'], args: (r) => [{ ...who(r), idCambio: '5' }] },
+  { method: 'post', path: '/api/admin/cambios-plan/5/rechazar', roles: ['admin'], body: { motivo: 'Falta pago' }, service: ['cambioPlan', 'rechazar'], args: (r) => [{ ...who(r), idCambio: '5', motivo: 'Falta pago' }] },
+
+  // link de reservas (público) y "Tu turno"
+  { method: 'get', path: '/api/reservas/ana-paz', roles: PUBLIC, service: ['reservas', 'getPerfil'], args: () => [{ slug: 'ana-paz' }] },
+  { method: 'post', path: '/api/reservas/ana-paz/codigo', roles: PUBLIC, body: { turno: { id_clinica: 8 }, paciente: { dni: '1' }, id_tyc: 3 }, service: ['reservas', 'pedirCodigo'], args: () => [expect.objectContaining({ slug: 'ana-paz', turno: { id_clinica: 8 }, paciente: { dni: '1' }, id_tyc: 3 })] },
+  { method: 'post', path: '/api/reservas/ana-paz/confirmar', roles: PUBLIC, body: { token: 't', codigo: '123456' }, status: 201, service: ['reservas', 'confirmar'], args: () => [expect.objectContaining({ slug: 'ana-paz', token: 't', codigo: '123456' })] },
+  { method: 'get', path: '/api/reservas/turno/tok', roles: PUBLIC, service: ['reservas', 'getTurno'], args: () => [{ token: 'tok' }] },
+  { method: 'post', path: '/api/reservas/turno/tok/cancelar', roles: PUBLIC, body: { motivo: 'Viaje' }, service: ['reservas', 'cancelarTurno'], args: () => [{ token: 'tok', motivo: 'Viaje' }] },
+  { method: 'post', path: '/api/reservas/turno/tok/crear-cuenta', roles: PUBLIC, body: { password: 'Clave1234' }, service: ['reservas', 'crearCuenta'], args: () => [{ token: 'tok', password: 'Clave1234' }] },
+  { method: 'get', path: '/api/medicos/me/link-reservas', roles: ['medico'], service: ['reservas', 'getMiLink'], args: (r) => [who(r)] },
+  { method: 'put', path: '/api/medicos/me/link-reservas', roles: ['medico'], body: { slug: 'dra-ana' }, service: ['reservas', 'guardarMiLink'], args: (r) => [{ ...who(r), slug: 'dra-ana' }] },
 
   // consultorios
   { method: 'get', path: '/api/consultorios/publicos', roles: PUBLIC, service: ['consultorios', 'listPublicos'], args: () => [] },

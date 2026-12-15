@@ -42,7 +42,15 @@ vi.mock('../../src/services/reportes.api', () => ({
   reportesApi: { medico: vi.fn(), gerente: vi.fn() },
 }))
 vi.mock('../../src/services/admin.api', () => ({
-  adminApi: { listUsuarios: vi.fn(), getUsuarioDetalle: vi.fn(), getFinanzas: vi.fn(), reactivateMembership: vi.fn() },
+  adminApi: {
+    listUsuarios: vi.fn(),
+    getUsuarioDetalle: vi.fn(),
+    getFinanzas: vi.fn(),
+    reactivateMembership: vi.fn(),
+    listCambiosPlan: vi.fn(),
+    aprobarCambioPlan: vi.fn(),
+    rechazarCambioPlan: vi.fn(),
+  },
 }))
 
 import { asistentesApi } from '../../src/services/asistentes.api'
@@ -374,6 +382,7 @@ describe('PanelAdminPage', () => {
   beforeEach(() => {
     adminApi.listUsuarios.mockResolvedValue(usuariosRows)
     adminApi.getUsuarioDetalle.mockResolvedValue(detalleMedico)
+    adminApi.listCambiosPlan.mockResolvedValue([])
   })
 
   const renderAdmin = () => renderWithProviders(<PanelAdminPage />, { usuario: usuarios.admin })
@@ -481,6 +490,51 @@ describe('PanelAdminPage', () => {
     adminApi.listUsuarios.mockRejectedValue(new Error('No autorizado'))
     renderAdmin()
     expect(await screen.findByText('No autorizado')).toBeInTheDocument()
+  })
+
+  describe('solicitudes de cambio de plan', () => {
+    const pedido = {
+      id_cambio: 4, profesional: 'Dra. Ana Paz', email: 'ana@x.com', plan_actual_nombre: 'Agenda',
+      plan_nuevo_nombre: 'Agenda + Equipo', plan_nuevo_precio: 74999, creado_en: '2026-12-14T13:00:00Z',
+    }
+
+    it('sin pedidos pendientes no muestra la sección', async () => {
+      renderAdmin()
+      await screen.findByText('Detalle completo del usuario')
+      expect(screen.queryByText('Solicitudes de cambio de plan')).not.toBeInTheDocument()
+    })
+
+    it('aprueba un pedido', async () => {
+      adminApi.listCambiosPlan.mockResolvedValueOnce([pedido]).mockResolvedValue([])
+      adminApi.aprobarCambioPlan.mockResolvedValue({ ok: true })
+      renderAdmin()
+      expect(await screen.findByText('Solicitudes de cambio de plan')).toBeInTheDocument()
+      expect(screen.getByText('Dra. Ana Paz')).toBeInTheDocument()
+      expect(screen.getByText('Agenda + Equipo')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Aprobar' }))
+      expect(adminApi.aprobarCambioPlan).toHaveBeenCalledWith(4)
+      expect(await screen.findByText('Cambio aprobado. El profesional ya tiene el plan nuevo.')).toBeInTheDocument()
+      expect(screen.queryByText('Dra. Ana Paz')).not.toBeInTheDocument()
+    })
+
+    it('rechaza con motivo', async () => {
+      adminApi.listCambiosPlan.mockResolvedValueOnce([pedido]).mockResolvedValue([])
+      adminApi.rechazarCambioPlan.mockResolvedValue({ ok: true })
+      renderAdmin()
+      await userEvent.click(await screen.findByRole('button', { name: 'Rechazar' }))
+      await userEvent.type(screen.getByLabelText('Motivo del rechazo'), 'Falta el pago')
+      await userEvent.click(screen.getByRole('button', { name: 'Confirmar rechazo' }))
+      expect(adminApi.rechazarCambioPlan).toHaveBeenCalledWith(4, 'Falta el pago')
+      expect(await screen.findByText('Pedido rechazado. Le avisamos al profesional.')).toBeInTheDocument()
+    })
+
+    it('muestra el error si no se puede aprobar', async () => {
+      adminApi.listCambiosPlan.mockResolvedValue([pedido])
+      adminApi.aprobarCambioPlan.mockRejectedValue(new ApiError(409, 'No entra en el plan pedido'))
+      renderAdmin()
+      await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }))
+      expect(await screen.findByText('No entra en el plan pedido')).toBeInTheDocument()
+    })
   })
 })
 

@@ -10,13 +10,19 @@ function requireAuth(req, _res, next) {
 
   const token = authHeader.slice(7)
 
+  let payload
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET)
-    req.user = payload
-    return next()
+    payload = jwt.verify(token, env.JWT_SECRET)
   } catch (_err) {
     return next(new HttpError(401, 'Token invalido o expirado'))
   }
+  // Solo tokens de sesión: los links firmados (ej. gestión de un turno, con
+  // claim `p`) usan el mismo secret pero no identifican a un usuario.
+  if (!payload?.idUsuario || !payload?.rol || payload.p) {
+    return next(new HttpError(401, 'Token invalido o expirado'))
+  }
+  req.user = payload
+  return next()
 }
 
 function requireRoles(...allowedRoles) {

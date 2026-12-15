@@ -3,6 +3,7 @@ import { ShieldCheck, Users, Building2, CalendarDays, Activity } from 'lucide-re
 import { adminApi } from '../../services/admin.api'
 import './PanelAdminPage.css'
 import { nombrePlan } from '../../utils/planes'
+import SolicitudesCambioPlan from './SolicitudesCambioPlan'
 
 const ROLES = ['', 'admin', 'paciente', 'medico', 'asistente', 'gerente']
 const SUSCRIPCIONES = ['', 'activa', 'cancelada', 'vencida', 'inexistente']
@@ -211,6 +212,11 @@ export default function PanelAdminPage() {
       </section>
 
       {error && <p className="auth-error">{error}</p>}
+
+      <SolicitudesCambioPlan onResuelto={() => {
+        loadUsuarios()
+        if (selectedId) loadDetalle(selectedId)
+      }} />
 
       {tab === 'usuarios' && (
         <section className="admin-users-layout">

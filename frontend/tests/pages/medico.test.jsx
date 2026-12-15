@@ -23,6 +23,8 @@ vi.mock('../../src/services/medicos.api', () => ({
     getMyDisponibilidad: vi.fn(),
     listMyRecetasSolicitudes: vi.fn(),
     updateMyRecetaSolicitudEstado: vi.fn(),
+    getMyLinkReservas: vi.fn(),
+    saveMyLinkReservas: vi.fn(),
   },
 }))
 vi.mock('../../src/services/pacientes.api', () => ({
@@ -57,7 +59,20 @@ vi.mock('../../src/services/reportes.api', () => ({
   reportesApi: { medico: vi.fn(), gerente: vi.fn() },
 }))
 vi.mock('../../src/services/auth.api', () => ({
-  authApi: { me: vi.fn(), login: vi.fn(), registerAsistente: vi.fn() },
+  authApi: { me: vi.fn(), login: vi.fn(), registerAsistente: vi.fn(), marcarGuiaVista: vi.fn() },
+}))
+vi.mock('../../src/services/membresias.api', () => ({
+  membresiasApi: { getCambio: vi.fn(), solicitarCambio: vi.fn(), cancelarCambio: vi.fn() },
+}))
+vi.mock('../../src/services/notificaciones.api', () => ({
+  notificacionesApi: {
+    listar: vi.fn(),
+    noLeidas: vi.fn(),
+    marcarLeida: vi.fn(),
+    marcarTodas: vi.fn(),
+    getPreferencias: vi.fn(),
+    guardarPreferencias: vi.fn(),
+  },
 }))
 
 import { medicosApi } from '../../src/services/medicos.api'
@@ -67,7 +82,9 @@ import { asistentesApi } from '../../src/services/asistentes.api'
 import { consultoriosApi } from '../../src/services/consultorios.api'
 import { authApi } from '../../src/services/auth.api'
 import { reportesApi } from '../../src/services/reportes.api'
-import { ApiError } from '../../src/services/apiClient'
+import { notificacionesApi } from '../../src/services/notificaciones.api'
+import { membresiasApi } from '../../src/services/membresias.api'
+import { ApiError, STORAGE_KEYS } from '../../src/services/apiClient'
 import AltaAsistenteForm from '../../src/components/forms/AltaAsistenteForm'
 import ConsultoriosPublicosPage from '../../src/pages/medico/ConsultoriosPublicosPage'
 import PanelMedicoPage from '../../src/pages/medico/PanelMedicoPage'
@@ -107,6 +124,10 @@ beforeEach(() => {
   turnosApi.listarPorMedico.mockResolvedValue([])
   pacientesApi.list.mockResolvedValue([pacienteAna])
   pacientesApi.listarObrasSociales.mockResolvedValue([{ id_obra_social: 2, nombre: 'OSDE' }])
+  notificacionesApi.getPreferencias.mockResolvedValue([])
+  membresiasApi.getCambio.mockResolvedValue(null)
+  notificacionesApi.noLeidas.mockResolvedValue({ no_leidas: 0 })
+  medicosApi.getMyLinkReservas.mockResolvedValue({ slug: 'juan-perez', url: 'https://agisad.ar/reservar/juan-perez', activo: true })
 })
 
 afterEach(() => {
@@ -434,13 +455,160 @@ describe('ConfiguracionTab', () => {
     expect(asistentesApi.listByMedico).toHaveBeenCalledWith()
   })
 
-  it('guarda la configuración de mails', async () => {
-    medicosApi.saveMyMailConfig.mockImplementation(async (payload) => payload)
+  it('guarda por qué canal llega cada aviso', async () => {
+    notificacionesApi.getPreferencias.mockResolvedValue([
+      { tipo: 'turno_nuevo', label: 'Turno nuevo', descripcion: 'd', campanita: true, mail: false },
+      { tipo: 'plan', label: 'Cambio de plan', descripcion: 'd', campanita: true, mail: true },
+    ])
+    notificacionesApi.guardarPreferencias.mockImplementation(async (prefs) => prefs.map((p) => ({ ...p, label: p.tipo })))
     renderConfig()
     await esperarCarga()
-    await userEvent.click(screen.getByRole('button', { name: 'Guardar configuración' }))
-    expect(medicosApi.saveMyMailConfig).toHaveBeenCalledWith({ enviar_recetas_mail: true, notif_turno_nuevo: false, notif_cancelacion: true })
-    expect(await screen.findByText('Configuracion guardada correctamente.')).toBeInTheDocument()
+
+    const mailTurno = await screen.findByLabelText('Mail: Turno nuevo')
+    expect(mailTurno).not.toBeChecked()
+    expect(screen.getByLabelText('Campanita: Turno nuevo')).toBeChecked()
+    await userEvent.click(mailTurno)
+    await userEvent.click(screen.getByLabelText('Campanita: Cambio de plan'))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar notificaciones' }))
+
+    expect(notificacionesApi.guardarPreferencias).toHaveBeenCalledWith([
+      { tipo: 'turno_nuevo', campanita: true, mail: true },
+      { tipo: 'plan', campanita: false, mail: true },
+    ])
+    expect(await screen.findByText('Notificaciones guardadas.')).toBeInTheDocument()
+  })
+
+  it('si no puede leer las preferencias lo avisa', async () => {
+    notificacionesApi.getPreferencias.mockRejectedValue(new Error('x'))
+    renderConfig()
+    expect(await screen.findByText('No se pudieron cargar tus preferencias de notificaciones.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar notificaciones' })).toBeDisabled()
+  })
+
+  describe('cambio de plan', () => {
+    const planes = [
+      { codigo: 'inicial', nombre: 'Agenda Inicial', precio_mensual: 29999, limite_turnos_mes: 100, limite_consultorios: 1, limite_asistentes: 0, permite_recordatorios: false, actual: false },
+      { codigo: 'medio', nombre: 'Agenda', precio_mensual: 49999, limite_turnos_mes: 350, limite_consultorios: 2, limite_asistentes: 0, permite_recordatorios: true, actual: true },
+      { codigo: 'profesional', nombre: 'Agenda + Equipo', precio_mensual: 74999, limite_turnos_mes: null, limite_consultorios: 5, limite_asistentes: 2, permite_recordatorios: true, actual: false },
+    ]
+    const estado = (extra = {}) => ({
+      plan_actual: { codigo: 'medio', nombre: 'Agenda' }, en_prueba: false, puede_cambiar: true, motivo: null,
+      requiere_aprobacion: true, planes, pendiente: null, ...extra,
+    })
+
+    it('con plan pago, el pedido queda pendiente', async () => {
+      membresiasApi.getCambio.mockResolvedValueOnce(estado()).mockResolvedValue(estado({
+        pendiente: { id_cambio: 4, plan_nuevo: 'profesional', plan_nuevo_nombre: 'Agenda + Equipo' },
+      }))
+      membresiasApi.solicitarCambio.mockResolvedValue({ estado: 'pendiente' })
+      renderConfig()
+      await esperarCarga()
+      await userEvent.click(await screen.findByRole('button', { name: 'Cambiar plan' }))
+
+      expect(screen.getByText(/queda pendiente hasta que lo apruebe/)).toBeInTheDocument()
+      expect(screen.getByText('Turnos online ilimitados')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Tu plan actual' })).toBeDisabled()
+      const tarjeta = screen.getByRole('heading', { name: 'Agenda + Equipo' }).closest('.plan-card')
+      await userEvent.click(within(tarjeta).getByRole('button', { name: 'Cambiar a este plan' }))
+
+      expect(membresiasApi.solicitarCambio).toHaveBeenCalledWith('profesional')
+      expect(await screen.findByText(/Pedido enviado/)).toBeInTheDocument()
+      expect(await screen.findByText('Cambio pendiente: Agenda + Equipo.')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Cambiar plan' })).not.toBeInTheDocument()
+    })
+
+    it('en la prueba gratis se aplica y refresca la sesión', async () => {
+      membresiasApi.getCambio.mockResolvedValue(estado({ en_prueba: true, requiere_aprobacion: false }))
+      membresiasApi.solicitarCambio.mockResolvedValue({ estado: 'aplicado' })
+      authApi.me.mockResolvedValue({ ...usuarios.medico, membresia: { ...usuarios.medico.membresia, plan_nombre: 'Agenda + Equipo' } })
+      renderConfig()
+      expect(await screen.findByText('Prueba gratis')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Cambiar plan' }))
+      expect(screen.getByText(/el cambio se aplica en el momento/)).toBeInTheDocument()
+      const tarjeta = screen.getByRole('heading', { name: 'Agenda + Equipo' }).closest('.plan-card')
+      await userEvent.click(within(tarjeta).getByRole('button', { name: 'Cambiar a este plan' }))
+      expect(await screen.findByText('Listo: tu plan ahora es Agenda + Equipo.')).toBeInTheDocument()
+      expect(authApi.me).toHaveBeenCalled()
+    })
+
+    it('cancela un pedido pendiente', async () => {
+      membresiasApi.getCambio.mockResolvedValueOnce(estado({
+        pendiente: { id_cambio: 4, plan_nuevo: 'profesional', plan_nuevo_nombre: 'Agenda + Equipo' },
+      })).mockResolvedValue(estado())
+      membresiasApi.cancelarCambio.mockResolvedValue({ ok: true })
+      renderConfig()
+      await userEvent.click(await screen.findByRole('button', { name: 'Cancelar solicitud' }))
+      expect(membresiasApi.cancelarCambio).toHaveBeenCalled()
+      expect(await screen.findByText('Cancelaste el pedido de cambio de plan.')).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Cambiar plan' })).toBeInTheDocument()
+    })
+
+    it('muestra el motivo si no puede cambiar', async () => {
+      membresiasApi.getCambio.mockResolvedValue(estado({ puede_cambiar: false, motivo: 'Tu membresía la cubre tu clínica: el plan lo maneja tu gerente.' }))
+      renderConfig()
+      expect(await screen.findByText(/la cubre tu clínica/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Cambiar plan' })).not.toBeInTheDocument()
+    })
+
+    it('muestra el error del backend al bajar de plan', async () => {
+      membresiasApi.getCambio.mockResolvedValue(estado())
+      membresiasApi.solicitarCambio.mockRejectedValue(new ApiError(409, 'Antes de cambiar: Agenda Inicial permite 1 consultorio y hoy tenés 2 activos.'))
+      renderConfig()
+      await esperarCarga()
+      await userEvent.click(await screen.findByRole('button', { name: 'Cambiar plan' }))
+      const tarjeta = screen.getByRole('heading', { name: 'Agenda Inicial' }).closest('.plan-card')
+      await userEvent.click(within(tarjeta).getByRole('button', { name: 'Cambiar a este plan' }))
+      expect(await screen.findByText(/hoy tenés 2 activos/)).toBeInTheDocument()
+    })
+  })
+
+  describe('link de reservas', () => {
+    it('muestra el link y lo copia', async () => {
+      const writeText = vi.fn().mockResolvedValue()
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      renderConfig()
+      expect(await screen.findByRole('link', { name: 'https://agisad.ar/reservar/juan-perez' })).toBeInTheDocument()
+      expect(screen.queryByText(/Tu link todavía no muestra turnos/)).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Copiar link' }))
+      expect(writeText).toHaveBeenCalledWith('https://agisad.ar/reservar/juan-perez')
+      expect(await screen.findByText('Link copiado.')).toBeInTheDocument()
+    })
+
+    it('edita el final del link', async () => {
+      medicosApi.saveMyLinkReservas.mockResolvedValue({ slug: 'dr-perez', url: 'https://agisad.ar/reservar/dr-perez', activo: true })
+      renderConfig()
+      await userEvent.click(await screen.findByRole('button', { name: 'Editar link' }))
+      expect(screen.getByText('https://agisad.ar/reservar/')).toBeInTheDocument()
+      const input = screen.getByLabelText('Personalizá el final del link')
+      await userEvent.clear(input)
+      await userEvent.type(input, 'Dr-Perez')
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar link' }))
+      expect(medicosApi.saveMyLinkReservas).toHaveBeenCalledWith('dr-perez')
+      expect(await screen.findByRole('link', { name: 'https://agisad.ar/reservar/dr-perez' })).toBeInTheDocument()
+      expect(screen.getByText('Link guardado. El anterior deja de funcionar.')).toBeInTheDocument()
+    })
+
+    it('si el link está tomado muestra el error y sigue editando', async () => {
+      medicosApi.saveMyLinkReservas.mockRejectedValue(new ApiError(409, 'Ese link ya lo usa otro profesional. Probá con otro.'))
+      renderConfig()
+      await userEvent.click(await screen.findByRole('button', { name: 'Editar link' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Guardar link' }))
+      expect(await screen.findByText('Ese link ya lo usa otro profesional. Probá con otro.')).toBeInTheDocument()
+      expect(screen.getByLabelText('Personalizá el final del link')).toBeInTheDocument()
+    })
+
+    it('avisa si el link todavía no muestra turnos', async () => {
+      medicosApi.getMyLinkReservas.mockResolvedValue({ slug: 'juan-perez', url: 'https://agisad.ar/reservar/juan-perez', activo: false })
+      renderConfig()
+      expect(await screen.findByText(/Tu link todavía no muestra turnos/)).toBeInTheDocument()
+    })
+
+    it('sin turnos en el plan no se muestra', async () => {
+      renderConfig({ permiteTurnos: false })
+      expect(await screen.findByRole('heading', { name: 'Notificaciones' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Tu link de reservas' })).not.toBeInTheDocument()
+      expect(medicosApi.getMyLinkReservas).not.toHaveBeenCalled()
+    })
   })
 
   it('crea un consultorio recurrente', async () => {
@@ -473,9 +641,9 @@ describe('ConfiguracionTab', () => {
     medicosApi.updateMyClinica.mockResolvedValue({})
     medicosApi.deleteMyClinica.mockResolvedValue({})
     renderConfig()
-    await esperarCarga()
+    const tarjeta = (await esperarCarga()).closest('.config-consultorio-card')
 
-    await userEvent.click(screen.getAllByRole('button', { name: /Editar/ })[0])
+    await userEvent.click(within(tarjeta).getAllByRole('button', { name: /Editar/ })[0])
     expect(screen.getByLabelText('Nombre', { selector: '#clinicaNombre' })).toHaveValue('Centro')
     await userEvent.click(screen.getByRole('button', { name: 'Guardar consultorio' }))
     expect(medicosApi.updateMyClinica).toHaveBeenCalledWith(8, expect.objectContaining({ nombre: 'Centro', rangos: [expect.objectContaining({ dias: ['Lun'], inicio: '09:00', fin: '11:00' })] }))
@@ -668,6 +836,18 @@ describe('PanelMedicoPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Recetas' }))
     expect(await screen.findByText('Todavia no hay solicitudes de recetas.')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/medico?tab=recetas')
+  })
+
+  it('abre la pestaña que pide la URL (links de la campanita)', async () => {
+    renderWithProviders(<PanelMedicoPage />, { usuario: usuarios.medico, route: '/medico?tab=recetas' })
+    expect(await screen.findByText('Todavia no hay solicitudes de recetas.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Recetas' })).toHaveClass('active')
+  })
+
+  it('una pestaña desconocida en la URL cae en la agenda', () => {
+    renderWithProviders(<PanelMedicoPage />, { usuario: usuarios.medico, route: '/medico?tab=xxx' })
+    expect(screen.getByRole('button', { name: 'Agenda' })).toHaveClass('active')
   })
 
   it('sin turnos en el plan oculta agenda e historial', async () => {
@@ -687,6 +867,92 @@ describe('PanelMedicoPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reportes' }))
     expect(await screen.findByText('Recetas pedidas')).toBeInTheDocument()
     expect(reportesApi.medico).toHaveBeenCalled()
+  })
+})
+
+describe('recorrido de primera vez', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    medicosApi.listMyRecetasSolicitudes.mockResolvedValue([])
+    medicosApi.getMyTyc.mockResolvedValue({ texto: '' })
+    asistentesApi.listByMedico.mockResolvedValue([])
+    consultoriosApi.listMios.mockResolvedValue([])
+    consultoriosApi.getAdicional.mockResolvedValue({ plan_habilita: false })
+    authApi.marcarGuiaVista.mockResolvedValue()
+  })
+
+  const nuevo = { ...usuarios.medico, guia_pendiente: true }
+  // La campanita vive en la barra de arriba, que no forma parte del panel.
+  const renderPanel = (usuario, route = '/medico') => renderWithProviders(
+    <><button type="button" data-guia="campanita">Campanita</button><PanelMedicoPage /></>,
+    { usuario, route },
+  )
+  const dialogo = (titulo) => screen.findByRole('dialog', { name: titulo })
+  const siguiente = () => userEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+
+  it('el profesional nuevo lo ve al entrar y lo puede dejar para después', async () => {
+    renderPanel(nuevo)
+    expect(await dialogo('¡Te damos la bienvenida a Agisad!')).toBeInTheDocument()
+    expect(screen.getByText('1 de 10')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ahora no' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(authApi.marcarGuiaVista).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.user)).guia_pendiente).toBe(false)
+  })
+
+  it('recorre las secciones abriendo cada pestaña y al final queda marcado como visto', async () => {
+    renderPanel(nuevo)
+    await userEvent.click(await screen.findByRole('button', { name: 'Empezar' }))
+    expect(await dialogo('Tu panel')).toBeInTheDocument()
+
+    await siguiente()
+    expect(await dialogo('Paso 1: tu consultorio y tus horarios')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/medico?tab=configuracion')
+
+    for (const titulo of ['Paso 2: duración y tipos de turno', 'Paso 3: tu link de reservas', 'Paso 4: cómo te llegan los avisos', 'Tu plan', 'La campanita']) {
+      await siguiente()
+      expect(await dialogo(titulo)).toBeInTheDocument()
+    }
+    await siguiente()
+    expect(await dialogo('Tu agenda')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/medico?tab=agenda')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Anterior' }))
+    expect(await dialogo('La campanita')).toBeInTheDocument()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(await dialogo('Tu agenda')).toBeInTheDocument()
+
+    await siguiente()
+    expect(await dialogo('¡Listo!')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/medico?tab=configuracion')
+    expect(screen.queryByRole('button', { name: 'Saltar recorrido' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Terminar' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(authApi.marcarGuiaVista).toHaveBeenCalledTimes(1)
+  })
+
+  it('sin turnos en el plan saltea los pasos de agenda, consultorios y link', async () => {
+    renderPanel({ ...nuevo, membresia: { permite_turnos: false } })
+    expect(await dialogo('¡Te damos la bienvenida a Agisad!')).toBeInTheDocument()
+    expect(screen.getByText('1 de 6')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Empezar' }))
+    expect(await dialogo('Tu panel')).toBeInTheDocument()
+    await siguiente()
+    expect(await dialogo('Paso 4: cómo te llegan los avisos')).toBeInTheDocument()
+  })
+
+  it('"Ver recorrido" lo repite sin volver a marcarlo, y Escape lo cierra', async () => {
+    renderPanel(usuarios.medico)
+    await screen.findByText('Turnos 19/10/2026')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ver recorrido' }))
+    expect(await dialogo('¡Te damos la bienvenida a Agisad!')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(authApi.marcarGuiaVista).not.toHaveBeenCalled()
   })
 })
 

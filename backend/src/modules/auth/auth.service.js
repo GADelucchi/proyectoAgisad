@@ -7,9 +7,12 @@ const {
   findUserById,
   findRoleIdByName,
   existsUsername,
+  setGuiaInicioPendiente,
 } = require('./auth.repository')
 const { issueSession, buildUserPayload } = require('./session')
 const { normalizePlanCode, validarPlanRegistrable } = require('../membresias/membresias.service')
+const { asignarSlug } = require('../reservas/slug')
+const notificaciones = require('../notificaciones/notificaciones.service')
 const { emitirCodigo } = require('../email-verification/email-verification.service')
 const {
   validateEmail,
@@ -543,6 +546,31 @@ async function registerMedico(input) {
       console.error('[auth] no se pudo enviar el código de verificación:', err.message)
     }
 
+    // Link de reservas propio (agisad.ar/reservar/nombre-apellido).
+    try {
+      await asignarSlug({ idMedico, nombre: input.nombre, apellido: input.apellido })
+    } catch (err) {
+      console.error('[auth] no se pudo asignar el link de reservas:', err.message)
+    }
+
+    // Al entrar por primera vez el panel le muestra el recorrido.
+    try {
+      await setGuiaInicioPendiente(userId, true)
+    } catch (err) {
+      console.error('[auth] no se pudo marcar la guía de inicio:', err.message)
+    }
+
+    await notificaciones.avisarCuentaNueva({
+      rol: 'medico',
+      nombre: input.nombre,
+      apellido: input.apellido,
+      email: input.email,
+      plan,
+      especialidad: input.especialidad,
+      ciudad: input.ciudad,
+      provincia: input.provincia,
+    })
+
     return {
       id_usuario: userId,
       id_medico: idMedico,
@@ -629,6 +657,17 @@ async function registerGerente(input) {
       console.error('[auth] no se pudo enviar el código de verificación:', err.message)
     }
 
+    await notificaciones.avisarCuentaNueva({
+      rol: 'gerente',
+      nombre: input.nombre,
+      apellido: input.apellido,
+      email: input.email,
+      plan,
+      clinica: input.clinica_nombre,
+      ciudad: input.ciudad,
+      provincia: input.provincia,
+    })
+
     return {
       id_usuario: userId,
       id_gerente: gerenteResult.insertId,
@@ -701,6 +740,14 @@ async function registerPropietario(input) {
       console.error('[auth] no se pudo enviar el código de verificación:', err.message)
     }
 
+    await notificaciones.avisarCuentaNueva({
+      rol: 'propietario',
+      nombre: input.nombre,
+      apellido: input.apellido,
+      email: input.email,
+      plan,
+    })
+
     return {
       id_usuario: userId,
       id_propietario: propietarioResult.insertId,
@@ -723,9 +770,15 @@ async function registerPropietario(input) {
   }
 }
 
+/** El usuario terminó o salteó el recorrido de primera vez. */
+async function marcarGuiaVista(idUsuario) {
+  await setGuiaInicioPendiente(Number(idUsuario), false)
+}
+
 module.exports = {
   login,
   getCurrentUser,
+  marcarGuiaVista,
   registerPaciente,
   registerMedico,
   registerGerente,

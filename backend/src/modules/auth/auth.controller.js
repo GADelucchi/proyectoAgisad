@@ -18,6 +18,15 @@ async function me(req, res, next) {
   }
 }
 
+async function guiaVista(req, res, next) {
+  try {
+    await authService.marcarGuiaVista(req.user.idUsuario)
+    res.status(204).end()
+  } catch (err) {
+    next(err)
+  }
+}
+
 async function registerPaciente(req, res, next) {
   try {
     const payload = await authService.registerPaciente(req.body)
@@ -57,6 +66,7 @@ async function registerPropietario(req, res, next) {
 module.exports = {
   login,
   me,
+  guiaVista,
   registerPaciente,
   registerMedico,
   registerGerente,
