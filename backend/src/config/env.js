@@ -81,8 +81,6 @@ const env = {
   FRONTEND_URL: requiredString('FRONTEND_URL'),
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
-  MAIL_FROM_RECETAS: process.env.MAIL_FROM_RECETAS || process.env.MAIL_FROM,
-  MAIL_FROM_TURNOS: process.env.MAIL_FROM_TURNOS || process.env.MAIL_FROM,
   APP_TIMEZONE: requiredString('APP_TIMEZONE'),
   APP_LOCALE: requiredString('APP_LOCALE'),
   CORS_ALLOWED_ORIGINS: requiredString('CORS_ALLOWED_ORIGINS'),

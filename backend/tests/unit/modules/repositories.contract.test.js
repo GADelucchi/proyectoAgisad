@@ -254,6 +254,79 @@ describe('casos especiales', () => {
     expect(query.mock.calls[1][0]).toContain(':idMedico IS NULL OR m.id_medico = :idMedico')
   })
 
+  it('medicos.listMedicos: el buscador solo muestra a quien puede recibir turnos', async () => {
+    query.mockResolvedValue([])
+    await repos.medicos.listMedicos({ q: 'paz' })
+    const sql = query.mock.calls[0][0].replace(/\s+/g, ' ')
+    // Los filtros se aplican solo al listado (sin idMedico): pedido por id el
+    // perfil se sigue viendo (wizard, cancelar un turno ya tomado).
+    expect(sql).toContain(':idMedico IS NOT NULL OR (')
+    expect(sql).toContain('u.activo = 1')
+    expect(sql).toContain('u.email_verificado = 1')
+    expect(sql).toContain("ms.estado = 'activa'")
+    expect(sql).toContain('gmb.cubre_membresia = 1')
+    expect(sql).toContain("mg.estado = 'activa'")
+    expect(sql).toContain('mcv.activo = 1')
+    expect(sql).toContain('cv.activo = 1')
+  })
+
+  it('medicos.listMedicos no expone el email del profesional', async () => {
+    query.mockResolvedValue([])
+    await repos.medicos.listMedicos({})
+    expect(query.mock.calls[0][0]).not.toMatch(/u\.email\b(?!_)/)
+  })
+
+  it('medicos.countConsultoriosPropiosActivos cuenta solo los propios, activos y que no son de un gerente', async () => {
+    query.mockResolvedValueOnce([{ total: '2' }])
+    await expect(repos.medicos.countConsultoriosPropiosActivos(3)).resolves.toBe(2)
+    const sql = query.mock.calls[0][0].replace(/\s+/g, ' ')
+    expect(sql).toContain('mc.es_propietario = 1')
+    expect(sql).toContain('mc.activo = 1')
+    expect(sql).toContain('c.activo = 1')
+    expect(sql).toContain('NOT EXISTS ( SELECT 1 FROM gerente_clinicas')
+    expect(query.mock.calls[0][1]).toEqual({ idMedico: 3 })
+
+    query.mockResolvedValueOnce([])
+    await expect(repos.medicos.countConsultoriosPropiosActivos(3)).resolves.toBe(0)
+  })
+
+  it('turnos.countTurnosPacienteDelMes cuenta los online no cancelados del mes del turno', async () => {
+    query.mockResolvedValueOnce([{ total: 7 }])
+    await expect(repos.turnos.countTurnosPacienteDelMes({ idMedico: 3, fecha: '2026-10-20' })).resolves.toBe(7)
+    const sql = query.mock.calls[0][0].replace(/\s+/g, ' ')
+    expect(sql).toContain("origen = 'paciente'")
+    expect(sql).toContain("estado NOT IN ('cancelado', 'cancelado_paciente', 'cancelado_clinica')")
+    expect(sql).toContain("fecha >= DATE_FORMAT(:fecha, '%Y-%m-01')")
+    expect(sql).toContain("fecha < DATE_FORMAT(:fecha, '%Y-%m-01') + INTERVAL 1 MONTH")
+  })
+
+  it('turnos: reservar el recordatorio es atómico y solo uno lo gana', async () => {
+    query.mockResolvedValueOnce({ affectedRows: 1 })
+    await expect(repos.turnos.reservarRecordatorio(900)).resolves.toBe(true)
+    const sql = query.mock.calls[0][0].replace(/\s+/g, ' ')
+    expect(sql).toContain('recordatorio_enviado_en IS NULL')
+    expect(sql).toContain('recordatorio_intentos < 3')
+
+    query.mockResolvedValueOnce({ affectedRows: 0 })
+    await expect(repos.turnos.reservarRecordatorio(900)).resolves.toBe(false)
+  })
+
+  it('turnos: liberar el recordatorio suma un intento', async () => {
+    query.mockResolvedValueOnce({ affectedRows: 1 })
+    await repos.turnos.liberarRecordatorio(900)
+    expect(query.mock.calls[0][0].replace(/\s+/g, ' ')).toContain('recordatorio_enviado_en = NULL, recordatorio_intentos = recordatorio_intentos + 1')
+  })
+
+  it('turnos.findTurnosParaRecordatorio busca los de mañana (en Argentina) pendientes o confirmados', async () => {
+    query.mockResolvedValueOnce([])
+    await repos.turnos.findTurnosParaRecordatorio()
+    const sql = query.mock.calls[0][0].replace(/\s+/g, ' ')
+    expect(sql).toContain("t.fecha = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-03:00')) + INTERVAL 1 DAY")
+    expect(sql).toContain("t.estado IN ('pendiente', 'confirmado')")
+    expect(sql).toContain('up.activo = 1')
+    expect(sql).toContain('LIMIT 200')
+  })
+
   it.each([
     ['medicos', 'findDisponibilidadByMedicoClinica', { idMedico: 1, idClinica: 2 }],
     ['medicos', 'findExtraDisponibilidadByMedicoClinicaRango', { idMedico: 1, idClinica: 2, desde: '2026-10-01', hasta: '2026-10-31' }],

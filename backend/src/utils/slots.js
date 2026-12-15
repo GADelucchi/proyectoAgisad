@@ -103,9 +103,26 @@ function armarSlots({ franjas, paso, duracionPedida, ocupados, bloqueos }) {
   return slots
 }
 
+/**
+ * Marca `pasado` en los slots que ya empezaron (hora del servidor, que corre
+ * con TZ=APP_TIMEZONE). No toca `libre`: el profesional puede cargar un turno
+ * pasado desde la agenda; el paciente no (lo corta verificarHorarioDisponible
+ * y el wizard lo muestra deshabilitado).
+ */
+function marcarPasados(fecha, slots, ahora = new Date()) {
+  const hoy = formatLocalDate(ahora)
+  const minutosAhora = ahora.getHours() * 60 + ahora.getMinutes()
+  return slots.map((slot) => {
+    let pasado = false
+    if (fecha < hoy) pasado = true
+    else if (fecha === hoy) pasado = toMinutes(slot.hora) <= minutosAhora
+    return { ...slot, pasado }
+  })
+}
+
 /** Resumen de un día para el calendario del paciente. */
 function estadoDelDia(slots) {
-  if (slots.some((slot) => slot.libre)) return 'disponible'
+  if (slots.some((slot) => slot.libre && !slot.pasado)) return 'disponible'
   if (slots.some((slot) => slot.bloqueado)) return 'bloqueada'
   return 'sin-horarios'
 }
@@ -119,5 +136,6 @@ module.exports = {
   isSlotBlocked,
   unirFranjas,
   armarSlots,
+  marcarPasados,
   estadoDelDia,
 }

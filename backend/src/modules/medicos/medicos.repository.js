@@ -1,4 +1,42 @@
 const { query, pool } = require('../../db/query')
+const { vigenteSql } = require('../membresias/vigencia.sql')
+const { HOY_SQL } = require('../../db/fechas.sql')
+
+/**
+ * Quién aparece en el buscador público: usuario activo con el email
+ * verificado, membresía vigente (propia o cubierta por un gerente) y al menos
+ * un consultorio activo. Así el paciente no elige a alguien que después le
+ * rechaza el turno con un 402.
+ *
+ * Solo se aplica al listado. Pedido por id (perfil, wizard, cancelar un turno
+ * ya tomado) el profesional se sigue viendo: si no puede tomar turnos, lo
+ * corta crearTurno con un mensaje claro.
+ */
+const VISIBLE_EN_BUSCADOR = `
+  u.activo = 1
+  AND u.email_verificado = 1
+  AND (
+    ${vigenteSql('ms')}
+    OR EXISTS (
+      SELECT 1
+      FROM gerente_medico_beneficios gmb
+      INNER JOIN gerentes g ON g.id_gerente = gmb.id_gerente
+      INNER JOIN membresias mg ON mg.id_membresia = (
+        SELECT MAX(id_membresia) FROM membresias WHERE id_usuario = g.id_usuario
+      )
+      WHERE gmb.id_medico = m.id_medico
+        AND gmb.activo = 1
+        AND gmb.cubre_membresia = 1
+        AND ${vigenteSql('mg')}
+    )
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM medico_clinicas mcv
+    INNER JOIN clinicas cv ON cv.id_clinica = mcv.id_clinica AND cv.activo = 1
+    WHERE mcv.id_medico = m.id_medico
+      AND mcv.activo = 1
+  )`
 
 async function listMedicos({ q, idEspecialidad, idCiudad, idMedico }) {
   const params = {
@@ -13,12 +51,12 @@ async function listMedicos({ q, idEspecialidad, idCiudad, idMedico }) {
       m.id_medico,
       m.nombre,
       m.apellido,
+      m.tratamiento,
       m.matricula,
       m.telefono,
       m.id_ciudad,
       c.nombre AS ciudad,
       e.nombre AS especialidad,
-      u.email,
       COALESCE(mp.permite_turnos, 1) AS permite_turnos
     FROM medicos m
     INNER JOIN usuarios u ON u.id_usuario = m.id_usuario
@@ -35,6 +73,7 @@ async function listMedicos({ q, idEspecialidad, idCiudad, idMedico }) {
     ) ms ON ms.id_usuario = u.id_usuario
     LEFT JOIN membresia_planes mp ON mp.id_plan = ms.id_plan OR LOWER(mp.codigo) = LOWER(ms.plan)
     WHERE 1=1
+      AND (:idMedico IS NOT NULL OR (${VISIBLE_EN_BUSCADOR}))
       AND (:idMedico IS NULL OR m.id_medico = :idMedico)
       AND (:idEspecialidad IS NULL OR m.id_especialidad = :idEspecialidad)
       AND (:idCiudad IS NULL OR m.id_ciudad = :idCiudad)
@@ -61,7 +100,6 @@ async function listMedicos({ q, idEspecialidad, idCiudad, idMedico }) {
         m.id_ciudad,
         c.nombre AS ciudad,
         NULL AS especialidad,
-        u.email,
         COALESCE(mp.permite_turnos, 1) AS permite_turnos
       FROM medicos m
       INNER JOIN usuarios u ON u.id_usuario = m.id_usuario
@@ -204,7 +242,7 @@ async function findTurnosFuturosByMedico(idMedico) {
      INNER JOIN pacientes p ON p.id_paciente = t.id_paciente
      LEFT JOIN clinicas c ON c.id_clinica = t.id_clinica
      WHERE t.id_medico = :idMedico
-       AND t.fecha >= CURDATE()
+       AND t.fecha >= ${HOY_SQL}
        AND t.estado IN ('pendiente', 'confirmado', 'en_curso')
      ORDER BY t.fecha, t.hora_inicio`,
     { idMedico }
@@ -513,6 +551,27 @@ async function ensureMedicoHasClinica({ idMedico, idClinica }) {
   return Boolean(rows[0])
 }
 
+/**
+ * Consultorios propios y activos del médico, para el límite del plan.
+ * No cuentan los que alquila (es_propietario=0) ni los de una clínica de un
+ * gerente: esos los paga otro.
+ */
+async function countConsultoriosPropiosActivos(idMedico) {
+  const rows = await query(
+    `SELECT COUNT(*) AS total
+     FROM medico_clinicas mc
+     INNER JOIN clinicas c ON c.id_clinica = mc.id_clinica AND c.activo = 1
+     WHERE mc.id_medico = :idMedico
+       AND mc.activo = 1
+       AND mc.es_propietario = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM gerente_clinicas gc WHERE gc.id_clinica = mc.id_clinica
+       )`,
+    { idMedico }
+  )
+  return Number(rows[0]?.total || 0)
+}
+
 async function createClinicaWithDisponibilidad({ idMedico, idCiudad, nombre, direccion, link, tipo, rangosSemanales, rangosUnicos }) {
   const conn = await pool.getConnection()
   try {
@@ -740,6 +799,7 @@ module.exports = {
   updateRecetaSolicitudEstadoByMedico,
   findAnyCityId,
   ensureMedicoHasClinica,
+  countConsultoriosPropiosActivos,
   createClinicaWithDisponibilidad,
   updateClinicaWithDisponibilidad,
   deleteClinicaByMedico,

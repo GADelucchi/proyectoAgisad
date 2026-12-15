@@ -40,6 +40,10 @@ const MIGRATIONS = [
   '024_turnos_notificaciones.sql',
   '025_consultorios_alquiler.sql',
   '026_adicional_consultorios.sql',
+  '027_membresias_reactivadas_sin_trial.sql',
+  '028_planes_limites_y_nombres.sql',
+  '029_turnos_origen_y_recordatorios.sql',
+  '030_medicos_tratamiento.sql',
 ]
 
 async function ensureLogTable(conn) {

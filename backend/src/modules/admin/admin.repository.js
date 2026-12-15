@@ -1,4 +1,6 @@
 const { query, pool } = require('../../db/query')
+const { vigenteCaseSql } = require('../membresias/vigencia.sql')
+const { HOY_SQL } = require('../../db/fechas.sql')
 
 function normalizePlanCode(value) {
   return String(value || '')
@@ -37,6 +39,8 @@ async function listUsuariosAdmin({ q, rol, suscripcion }) {
       ) AS nombre,
       ms.plan AS suscripcion_plan,
       CASE WHEN ms.estado IS NULL THEN 'inexistente' ELSE ms.estado END AS suscripcion_estado,
+      ${vigenteCaseSql('ms')} AS suscripcion_vigente,
+      ms.es_trial AS suscripcion_es_trial,
       ms.fecha_fin AS suscripcion_fecha_fin
     FROM usuarios u
     INNER JOIN roles r ON r.id_rol = u.id_rol
@@ -122,6 +126,9 @@ async function findUsuarioBaseById(idUsuario) {
       DATE_FORMAT(mb.fecha_fin, '%d/%m/%Y') AS membresia_fecha_fin,
       mb.monto_mensual,
       DATE_FORMAT(mb.pagado_hasta, '%d/%m/%Y') AS membresia_pagado_hasta,
+      mb.es_trial AS membresia_es_trial,
+      DATE_FORMAT(mb.fecha_fin_trial, '%d/%m/%Y') AS membresia_fecha_fin_trial,
+      ${vigenteCaseSql('mb')} AS membresia_vigente,
       mb.auto_renueva
     FROM usuarios u
     INNER JOIN roles r ON r.id_rol = u.id_rol
@@ -380,7 +387,18 @@ async function reactivateMembershipByUser({
          m.plan,
          m.estado,
          m.pagado_hasta,
-         m.monto_mensual
+         m.monto_mensual,
+         CASE
+           WHEN m.pagado_hasta IS NOT NULL AND m.pagado_hasta >= ${HOY_SQL} THEN 1
+           ELSE 0
+         END AS extiende_vigencia,
+         DATE_FORMAT(
+           CASE
+             WHEN m.pagado_hasta IS NOT NULL AND m.pagado_hasta >= ${HOY_SQL} THEN m.pagado_hasta
+             ELSE ${HOY_SQL}
+           END,
+           '%Y-%m-%d'
+         ) AS base_renovacion
        FROM membresias m
        WHERE m.id_usuario = ?
        ORDER BY m.id_membresia DESC
@@ -450,44 +468,54 @@ async function reactivateMembershipByUser({
            fecha_fin,
            monto_mensual,
            pagado_hasta,
+           es_trial,
            auto_renueva
          ) VALUES (
-           ?, ?, ?, 'activa', CURDATE(), DATE_ADD(CURDATE(), INTERVAL ? MONTH), ?, DATE_ADD(CURDATE(), INTERVAL ? MONTH), 0
+           ?, ?, ?, 'activa', ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL ? MONTH), ?, DATE_ADD(${HOY_SQL}, INTERVAL ? MONTH), 0, 0
          )`,
         [idUsuario, resolvedPlan.id_plan, resolvedPlan.codigo, vigenciaMeses, montoFinal, vigenciaMeses]
       )
       idMembresia = insertMembership.insertId
     } else {
+      // Un pago aprobado convierte la membresía en paga: es_trial = 0. Si quedara
+      // en 1, la vigencia se seguiría midiendo con fecha_fin_trial y el usuario
+      // quedaría bloqueado apenas termine la prueba, aunque haya pagado.
+      //
+      // La base de la renovación (pagado_hasta si todavía cubre hoy, si no hoy)
+      // se calcula en el SELECT de arriba y se pasa como parámetro: MySQL evalúa
+      // el SET de izquierda a derecha, y calcular fecha_fin a partir de
+      // pagado_hasta en el mismo UPDATE lo tomaba ya modificado.
+      const extiende = Number(latest.extiende_vigencia) ? 1 : 0
+      const base = latest.base_renovacion
+      if (!base) {
+        // DATE_ADD(NULL, ...) dejaría pagado_hasta en NULL, que cuenta como
+        // vigente sin vencimiento: mejor fallar y no tocar nada.
+        throw new Error('No se pudo calcular la fecha de renovación de la membresía')
+      }
+
       await conn.execute(
         `UPDATE membresias
          SET
            id_plan = ?,
            plan = ?,
            estado = 'activa',
+           es_trial = 0,
            monto_mensual = ?,
-           fecha_inicio = CASE
-             WHEN estado = 'activa' AND pagado_hasta IS NOT NULL AND pagado_hasta >= CURDATE()
-               THEN fecha_inicio
-             ELSE CURDATE()
-           END,
-           pagado_hasta = DATE_ADD(
-             CASE
-               WHEN estado = 'activa' AND pagado_hasta IS NOT NULL AND pagado_hasta >= CURDATE()
-                 THEN pagado_hasta
-               ELSE CURDATE()
-             END,
-             INTERVAL ? MONTH
-           ),
-           fecha_fin = DATE_ADD(
-             CASE
-               WHEN estado = 'activa' AND pagado_hasta IS NOT NULL AND pagado_hasta >= CURDATE()
-                 THEN pagado_hasta
-               ELSE CURDATE()
-             END,
-             INTERVAL ? MONTH
-           )
+           fecha_inicio = CASE WHEN ? = 1 THEN fecha_inicio ELSE ${HOY_SQL} END,
+           pagado_hasta = DATE_ADD(?, INTERVAL ? MONTH),
+           fecha_fin = DATE_ADD(?, INTERVAL ? MONTH)
          WHERE id_membresia = ?`,
-        [resolvedPlan.id_plan, resolvedPlan.codigo, montoFinal, vigenciaMeses, vigenciaMeses, idMembresia]
+        [
+          resolvedPlan.id_plan,
+          resolvedPlan.codigo,
+          montoFinal,
+          extiende,
+          base,
+          vigenciaMeses,
+          base,
+          vigenciaMeses,
+          idMembresia,
+        ]
       )
     }
 

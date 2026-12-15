@@ -9,6 +9,7 @@ const asistentesRoutes = require('../modules/asistentes/asistentes.routes')
 const adminRoutes = require('../modules/admin/admin.routes')
 const gerentesRoutes = require('../modules/gerentes/gerentes.routes')
 const consultoriosRoutes = require('../modules/consultorios/consultorios.routes')
+const reportesRoutes = require('../modules/reportes/reportes.routes')
 
 const router = Router()
 
@@ -26,5 +27,6 @@ router.use('/asistentes', asistentesRoutes)
 router.use('/admin', adminRoutes)
 router.use('/gerentes', gerentesRoutes)
 router.use('/consultorios', consultoriosRoutes)
+router.use('/reportes', reportesRoutes)
 
 module.exports = router

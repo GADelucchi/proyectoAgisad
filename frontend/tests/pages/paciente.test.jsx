@@ -383,6 +383,47 @@ describe('WizardTurnoPage', () => {
     expect(screen.getByRole('button', { name: '09:30' })).toBeEnabled()
   })
 
+  it('no muestra los horarios que ya pasaron', async () => {
+    medicosApi.getDisponibilidad.mockResolvedValue({
+      slots: [
+        { hora: '08:00:00', id_disponibilidad: 5, libre: true, bloqueado: false, pasado: true },
+        { hora: '18:00:00', id_disponibilidad: 5, libre: true, bloqueado: false, pasado: false },
+      ],
+    })
+    renderWizard()
+    await userEvent.click(await screen.findByText('Centro'))
+    await userEvent.click(screen.getByRole('button', { name: /Continuar/ }))
+    await userEvent.click(screen.getByText('Control'))
+    await userEvent.click(screen.getByRole('button', { name: /Continuar/ }))
+    const dias = await waitFor(() => {
+      const habilitados = document.querySelectorAll('.wizard-cal-dia.disponible:not([disabled])')
+      expect(habilitados.length).toBeGreaterThan(0)
+      return habilitados
+    })
+    await userEvent.click(dias[0])
+
+    expect(await screen.findByRole('button', { name: '18:00' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '08:00' })).not.toBeInTheDocument()
+  })
+
+  it('si todos los horarios del día ya pasaron avisa que no hay libres', async () => {
+    medicosApi.getDisponibilidad.mockResolvedValue({
+      slots: [{ hora: '08:00:00', id_disponibilidad: 5, libre: true, bloqueado: false, pasado: true }],
+    })
+    renderWizard()
+    await userEvent.click(await screen.findByText('Centro'))
+    await userEvent.click(screen.getByRole('button', { name: /Continuar/ }))
+    await userEvent.click(screen.getByText('Control'))
+    await userEvent.click(screen.getByRole('button', { name: /Continuar/ }))
+    const dias = await waitFor(() => {
+      const habilitados = document.querySelectorAll('.wizard-cal-dia.disponible:not([disabled])')
+      expect(habilitados.length).toBeGreaterThan(0)
+      return habilitados
+    })
+    await userEvent.click(dias[0])
+    expect(await screen.findByText('No hay horarios libres para esta fecha.')).toBeInTheDocument()
+  })
+
   it('no deja avanzar sin elegir', async () => {
     renderWizard()
     await screen.findByText('Centro')

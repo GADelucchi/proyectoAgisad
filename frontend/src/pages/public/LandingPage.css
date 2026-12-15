@@ -629,6 +629,14 @@
   color: var(--text-muted);
 }
 
+.tm-pricing-nota {
+  margin: 1.5rem auto 0;
+  max-width: 640px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
 .tm-plan-desc {
   font-size: 13px;
   color: var(--text-muted);

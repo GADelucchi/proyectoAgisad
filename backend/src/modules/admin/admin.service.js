@@ -39,6 +39,11 @@ async function getUsuarioDetalle(idUsuarioRaw) {
       fecha_fin: base.membresia_fecha_fin || null,
       monto_mensual: base.monto_mensual || null,
       pagado_hasta: base.membresia_pagado_hasta || null,
+      // Que diga "activa" no alcanza: una prueba vencida o un pago vencido
+      // siguen en estado 'activa'. `vigente` es lo que de verdad chequea el sistema.
+      es_trial: base.id_membresia ? Boolean(Number(base.membresia_es_trial)) : false,
+      fecha_fin_trial: base.membresia_fecha_fin_trial || null,
+      vigente: base.id_membresia ? Boolean(Number(base.membresia_vigente)) : false,
       auto_renueva: base.auto_renueva || 0,
     },
     perfil: null,

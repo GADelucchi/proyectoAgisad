@@ -22,6 +22,9 @@ const medico = {
   permite_asistentes: 0,
   limite_asistentes: '3',
   permite_publicar_consultorio: 1,
+  limite_turnos_mes: '350',
+  limite_consultorios: null,
+  permite_recordatorios: 1,
 }
 
 describe('buildTokenPayload', () => {
@@ -54,7 +57,16 @@ describe('buildUserPayload', () => {
       permite_asistentes: false,
       limite_asistentes: 3,
       permite_publicar_consultorio: true,
+      limite_turnos_mes: 350,
+      limite_consultorios: null,
+      permite_recordatorios: true,
     })
+  })
+
+  it('limite 0 es "ninguno", no "sin límite"', () => {
+    const { membresia } = buildUserPayload({ ...medico, limite_asistentes: 0, limite_consultorios: '0' })
+    expect(membresia.limite_asistentes).toBe(0)
+    expect(membresia.limite_consultorios).toBe(0)
   })
 
   it('marca la membresía vencida solo para roles que pagan', () => {

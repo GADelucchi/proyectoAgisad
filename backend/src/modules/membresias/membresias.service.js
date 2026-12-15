@@ -1,5 +1,6 @@
 const HttpError = require('../../utils/httpError')
 const { query } = require('../../db/query')
+const { vigenteCaseSql } = require('./vigencia.sql')
 
 const PLAN_ALIASES = {
   starter: 'inicial',
@@ -72,11 +73,10 @@ async function getCurrentMembershipByUserId(idUsuario) {
       COALESCE(mp_fallback.permite_asistentes, mp.permite_asistentes, 1) AS permite_asistentes,
       COALESCE(mp_fallback.limite_asistentes, mp.limite_asistentes) AS limite_asistentes,
       COALESCE(mp_fallback.permite_publicar_consultorio, mp.permite_publicar_consultorio, 0) AS permite_publicar_consultorio,
-      CASE
-        WHEN m.estado = 'activa' AND m.es_trial = 1 AND (m.fecha_fin_trial IS NULL OR m.fecha_fin_trial >= CURDATE()) THEN 1
-        WHEN m.estado = 'activa' AND m.es_trial = 0 AND (m.pagado_hasta IS NULL OR m.pagado_hasta >= CURDATE()) THEN 1
-        ELSE 0
-      END AS activa_vigente
+      COALESCE(mp_fallback.limite_turnos_mes, mp.limite_turnos_mes) AS limite_turnos_mes,
+      COALESCE(mp_fallback.limite_consultorios, mp.limite_consultorios) AS limite_consultorios,
+      COALESCE(mp_fallback.permite_recordatorios, mp.permite_recordatorios, 0) AS permite_recordatorios,
+      ${vigenteCaseSql('m')} AS activa_vigente
     FROM membresias m
     LEFT JOIN membresia_planes mp ON mp.id_plan = m.id_plan
     LEFT JOIN membresia_planes mp_fallback ON LOWER(mp_fallback.codigo) = LOWER(m.plan)
@@ -211,8 +211,18 @@ async function assertOwnMembershipActive(idUsuario, actionMessage = 'Esta acció
   return membership
 }
 
+/**
+ * Lee un límite del plan (limite_consultorios, limite_turnos_mes, ...).
+ * null = sin límite.
+ */
+function limiteDelPlan(membership, campo) {
+  const valor = membership?.[campo]
+  return valor === null || valor === undefined ? null : Number(valor)
+}
+
 module.exports = {
   PLANES_REGISTRABLES,
+  limiteDelPlan,
   normalizePlanCode,
   validarPlanRegistrable,
   getCurrentMembershipByUserId,

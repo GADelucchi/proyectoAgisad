@@ -6,6 +6,7 @@ import { authApi } from '../../services/auth.api'
 import { ApiError } from '../../services/apiClient'
 import './AuthPages.css'
 import { PASSWORD_HINT, validarPassword } from '../../utils/password'
+import { PLANES, NOTA_TURNOS_ONLINE, planPorCodigo } from '../../utils/planes'
 
 const ESPECIALIDADES = [
   'Clínica Médica',
@@ -22,27 +23,12 @@ const ESPECIALIDADES = [
   'Nutrición',
 ]
 
-const PLANES = [
-  {
-    value: 'inicial',
-    label: 'Inicial',
-    description: 'Para profesionales independientes que recién arrancan.',
-  },
-  {
-    value: 'medio',
-    label: 'Medio',
-    description: 'Para quienes necesitan automatizaciones completas sin complicaciones.',
-  },
-  {
-    value: 'profesional',
-    label: 'Profesional',
-    description: 'Para profesionales y clínicas que necesitan más funcionalidades.',
-  },
-  {
-    value: 'empresarial',
-    label: 'Empresarial',
-    description: 'Para clínicas con múltiples especialidades y alta demanda.',
-  },
+// Cómo se nombra al profesional en los mails a pacientes. Vacío: solo el nombre.
+const TRATAMIENTOS = [
+  { value: '', label: 'Sin título (solo el nombre)' },
+  { value: 'Dr.', label: 'Dr.' },
+  { value: 'Dra.', label: 'Dra.' },
+  { value: 'Lic.', label: 'Lic.' },
 ]
 
 const ESPECIALIDAD_OTRA = '__otra__'
@@ -52,6 +38,7 @@ export default function RegistroMedicoPage() {
   const [form, setForm] = useState({
     nombre: '',
     apellido: '',
+    tratamiento: '',
     dni: '',
     matricula: '',
     especialidad: ESPECIALIDADES[0],
@@ -78,6 +65,7 @@ export default function RegistroMedicoPage() {
   }
 
   const planEmpresarial = form.plan === 'empresarial'
+  const planElegido = planPorCodigo(form.plan)
 
   function validate() {
     if (!form.nombre || !form.apellido) return 'Completá nombre y apellido.'
@@ -151,6 +139,7 @@ export default function RegistroMedicoPage() {
           provincia: form.provincia,
           ciudad: form.ciudad,
           bio: form.bio || null,
+          tratamiento: form.tratamiento || null,
           plan: form.plan,
           acepta_tyc: aceptaTyc,
         })
@@ -174,7 +163,7 @@ export default function RegistroMedicoPage() {
         <div className="auth-logo">Agisad</div>
         <p className="auth-kicker">Registro profesional</p>
         <h2>Crear cuenta profesional</h2>
-        <p className="auth-sub">Si elegís plan Empresarial se crea cuenta de gerente. En los demás planes se crea cuenta de médico.</p>
+        <p className="auth-sub">Si elegís el plan Clínica se crea una cuenta de gerente. En los demás planes se crea una cuenta profesional.</p>
 
         <form onSubmit={handleSubmit} className="auth-form" noValidate>
           <div className="auth-grid-2">
@@ -198,6 +187,16 @@ export default function RegistroMedicoPage() {
                 <label className="form-label" htmlFor="matricula">Matrícula</label>
                 <input id="matricula" name="matricula" type="text" className="form-input" placeholder="Ej: MP-12345" value={form.matricula} onChange={handleChange} />
               </div>
+            </div>
+          )}
+
+          {!planEmpresarial && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="tratamiento">Tratamiento</label>
+              <select id="tratamiento" name="tratamiento" className="form-select" value={form.tratamiento} onChange={handleChange}>
+                {TRATAMIENTOS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+              <span className="auth-help">Así te nombramos en los mails a tus pacientes.</span>
             </div>
           )}
 
@@ -258,8 +257,22 @@ export default function RegistroMedicoPage() {
           <div className="form-group">
             <label className="form-label" htmlFor="plan">Membresía</label>
             <select id="plan" name="plan" className="form-select" value={form.plan} onChange={handleChange}>
-              {PLANES.map(item => <option key={item.value} value={item.value}>{item.label} - {item.description}</option>)}
+              {PLANES.map(item => <option key={item.codigo} value={item.codigo}>{item.nombre} — ${item.precio}/mes</option>)}
             </select>
+            {planElegido && (
+              <div className="registro-plan-incluye" aria-live="polite">
+                <p className="registro-plan-desc">{planElegido.descripcion}. 30 días de prueba gratis.</p>
+                <ul className="registro-plan-items">
+                  {planElegido.items.map(item => (
+                    <li key={item.text} className={item.ok ? '' : 'no'}>
+                      <span aria-hidden="true">{item.ok ? '✓' : '–'}</span>
+                      {item.ok ? item.text : `No incluye: ${item.text.toLowerCase()}`}
+                    </li>
+                  ))}
+                </ul>
+                <span className="auth-help">{NOTA_TURNOS_ONLINE}</span>
+              </div>
+            )}
           </div>
 
           {planEmpresarial && (

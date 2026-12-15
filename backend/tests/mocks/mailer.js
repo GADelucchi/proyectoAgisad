@@ -8,6 +8,9 @@ module.exports = {
   sendInvitacionMedicoEmail: jest.fn(async () => {}),
   sendTurnoNuevoEmail: jest.fn(async () => {}),
   sendTurnoCanceladoEmail: jest.fn(async () => {}),
+  sendTurnoConfirmadoPacienteEmail: jest.fn(async () => {}),
+  sendTurnoCanceladoPacienteEmail: jest.fn(async () => {}),
+  sendTurnoRecordatorioEmail: jest.fn(async () => {}),
   sendSolicitudConsultorioEmail: jest.fn(async () => {}),
   sendSolicitudResueltaEmail: jest.fn(async () => {}),
 }

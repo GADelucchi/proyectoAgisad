@@ -227,6 +227,37 @@ describe('registerMedico', () => {
     expect(emailVerification.emitirCodigo).toHaveBeenCalledWith(100, 'doc@x.com')
   })
 
+  describe('tratamiento (cómo se lo nombra en los mails)', () => {
+    const conTratamiento = ['id_especialidad', 'matricula', 'tratamiento']
+
+    it.each([['Dra.', 'Dra.'], ['dr', 'Dr.'], [' LIC. ', 'Lic.']])('guarda %p como %p', async (valor, guardado) => {
+      const conn = registrationDb({ medicosColumns: conTratamiento })
+      await service.registerMedico({ ...input, tratamiento: valor })
+      const calls = conn.execute.mock.calls
+      const iInsert = calls.findIndex(([sql]) => sql.includes('INSERT INTO medicos'))
+      const idMedico = conn.execute.mock.results[iInsert].value
+      const update = calls.find(([sql]) => sql.includes('UPDATE medicos SET tratamiento'))
+      expect(update[1]).toEqual([guardado, (await idMedico)[0].insertId])
+    })
+
+    it('vacío es válido y no escribe nada', async () => {
+      const conn = registrationDb({ medicosColumns: conTratamiento })
+      await service.registerMedico({ ...input, tratamiento: '' })
+      expect(executedSql(conn).some((sql) => sql.includes('UPDATE medicos SET tratamiento'))).toBe(false)
+    })
+
+    it('rechaza otros valores sin abrir la transacción', async () => {
+      await expect(service.registerMedico({ ...input, tratamiento: 'Prof.' })).rejects.toMatchObject({ status: 400 })
+      expect(pool.getConnection).not.toHaveBeenCalled()
+    })
+
+    it('sin la columna (migración 030 pendiente) no rompe el registro', async () => {
+      const conn = registrationDb()
+      await expect(service.registerMedico({ ...input, tratamiento: 'Dra.' })).resolves.toMatchObject({ rol: 'medico' })
+      expect(executedSql(conn).some((sql) => sql.includes('UPDATE medicos SET tratamiento'))).toBe(false)
+    })
+  })
+
   it('reutiliza provincia, ciudad y plan existentes', async () => {
     const conn = registrationDb({ existing: { provincia: true, ciudad: true, plan: true } })
     await service.registerMedico(input)

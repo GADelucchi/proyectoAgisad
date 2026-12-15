@@ -58,6 +58,18 @@ describe('páginas estáticas', () => {
     expect(screen.getAllByRole('heading', { name: heading }).length).toBeGreaterThan(0)
   })
 
+  it('la landing muestra los planes con sus nombres y límites, sin prometer lo que no existe', () => {
+    renderWithProviders(<LandingPage />)
+    for (const nombre of ['Agenda Inicial', 'Agenda', 'Agenda + Equipo', 'Clínica']) {
+      expect(screen.getAllByText(nombre, { selector: '.tm-plan-name' })).toHaveLength(1)
+    }
+    expect(screen.getByText('Hasta 100 turnos online por mes')).toBeInTheDocument()
+    expect(screen.getByText('Hasta 5 asistentes')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Reportes y estadísticas' })).toBeInTheDocument()
+    expect(screen.queryByText(/rehabilitación/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/24 y 2 horas/)).not.toBeInTheDocument()
+  })
+
   it('RegistroPage ofrece los tres tipos de cuenta', () => {
     renderWithProviders(<RegistroPage />)
     expect(screen.getByRole('link', { name: 'Crear cuenta de paciente' })).toHaveAttribute('href', '/registro/paciente')
@@ -212,6 +224,36 @@ describe('RegistroMedicoPage', () => {
     }))
     expect(authApi.registerGerente).not.toHaveBeenCalled()
     await waitFor(() => expect(location()).toHaveTextContent('/verificar-email'))
+  })
+
+  it('muestra qué incluye el plan elegido', async () => {
+    renderWithProviders(<RegistroMedicoPage />)
+    const plan = screen.getByLabelText('Membresía')
+    expect(plan).toHaveValue('medio')
+    expect(screen.getByRole('option', { name: 'Agenda — $49.999/mes' })).toBeInTheDocument()
+    expect(screen.getByText('Hasta 350 turnos online por mes')).toBeInTheDocument()
+    expect(screen.getByText('No incluye: asistentes')).toBeInTheDocument()
+
+    await userEvent.selectOptions(plan, 'inicial')
+    expect(screen.getByText('Hasta 100 turnos online por mes')).toBeInTheDocument()
+    expect(screen.getByText('No incluye: recordatorio al paciente el día anterior')).toBeInTheDocument()
+
+    await userEvent.selectOptions(plan, 'profesional')
+    expect(screen.getByText('Hasta 2 asistentes')).toBeInTheDocument()
+  })
+
+  it('manda el tratamiento elegido (o null)', async () => {
+    authApi.registerMedico.mockResolvedValue({})
+    renderWithProviders(<RegistroMedicoPage />)
+    await completarBase()
+    await userEvent.type(screen.getByLabelText('DNI'), '20111222')
+    await userEvent.type(screen.getByLabelText('Matrícula'), 'MP-1')
+    await userEvent.click(crearMedico())
+    expect(authApi.registerMedico).toHaveBeenLastCalledWith(expect.objectContaining({ tratamiento: null }))
+
+    await userEvent.selectOptions(screen.getByLabelText('Tratamiento'), 'Lic.')
+    await userEvent.click(crearMedico())
+    expect(authApi.registerMedico).toHaveBeenLastCalledWith(expect.objectContaining({ tratamiento: 'Lic.' }))
   })
 
   it('con plan empresarial registra un gerente con su clínica', async () => {

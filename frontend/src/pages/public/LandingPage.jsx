@@ -1,17 +1,18 @@
 import { Link } from "react-router-dom";
 import "./LandingPage.css";
+import { PLANES, NOTA_TURNOS_ONLINE } from "../../utils/planes";
 
 const FEATURES = [
   {
     icon: "📅",
     title: "Agenda online 24/7",
     desc: "Tus pacientes sacan turno desde el celular en cualquier momento, sin llamar. Vos recibís la notificación al instante.",
-    tag: "Sin límite de reservas →",
+    tag: "Reservas desde el celular →",
   },
   {
     icon: "💬",
     title: "Recordatorios automáticos",
-    desc: "Mensajes automáticos 24 y 2 horas antes del turno, con confirmación en un clic. Vos relajate: de recordarlo se encarga Agisad.",
+    desc: "El día anterior, tu paciente recibe un mail con el horario, el lugar y el link para cancelar si no puede ir. Menos ausencias sin que tengas que escribirle.",
     tag: "Recordatorios por email →",
   },
   {
@@ -33,80 +34,22 @@ const FEATURES = [
     tag: "Seguridad activa →",
   },
   {
-    icon: "🦾",
-    title: "Automatización operativa",
-    desc: "Menos tareas manuales en recepción: confirmaciones, cancelaciones y gestión de disponibilidad más simple.",
-    tag: "Más tiempo para atender →",
+    icon: "📊",
+    title: "Reportes y estadísticas",
+    desc: "Turnos, asistencia, cancelaciones y pacientes nuevos por período, comparados con el anterior. Descargables en CSV.",
+    tag: "Seguimiento de tu consultorio →",
   },
 ];
 
-const PLANS = [
-  {
-    name: "Inicial",
-    amount: "29.999",
-    period: "/mes",
-    desc: "Para profesionales independientes que recién arrancan",
-    cta: "Probar 30 días gratis",
-    featured: false,
-    items: [
-      { ok: true, text: "Solicitud de recetas" },
-      { ok: true, text: "Verificación OTP" },
-      { ok: false, text: "Módulo de turnos" },
-      { ok: false, text: "Creación de clínicas" },
-      { ok: false, text: "Solicitud de turnos automatizada" },
-      { ok: false, text: "Recordatorios automáticos" },
-      { ok: false, text: "Gestión de asistentes" },
-    ],
-  },
-  {
-    name: "Medio",
-    amount: "49.999",
-    period: "/mes",
-    desc: "Para quienes necesitan automatizaciones completas sin complicaciones",
-    cta: "Probar 30 días gratis",
-    featured: true,
-    items: [
-      { ok: true, text: "Plan Inicial" },
-      { ok: true, text: "Hasta 2 clínicas" },
-      { ok: true, text: "Hasta 350 turnos automáticos / mes" },
-      { ok: true, text: "Recordatorios automáticos" },
-      { ok: true, text: "Cancelación online" },
-      { ok: false, text: "Creación de asistentes" },
-    ],
-  },
-  {
-    name: "Profesional",
-    amount: "74.999",
-    period: "/mes",
-    desc: "Para profesionales y clínicas que necesitan más funcionalidades",
-    cta: "Probar 30 días gratis",
-    featured: false,
-    items: [
-      { ok: true, text: "Plan Inicial" },
-      { ok: true, text: "Turnos ilimitados" },
-      { ok: true, text: "Hasta 5 clínicas" },
-      { ok: true, text: "Hasta 2 asistentes" },
-      { ok: true, text: "Reportes y estadísticas" },
-      { ok: true, text: "Soporte prioritario" },
-    ],
-  },
-  {
-    name: "Empresarial",
-    amount: "119.999",
-    period: "/mes",
-    desc: "Para clínicas con múltiples especialidades y alta demanda",
-    cta: "Hablar con ventas →",
-    featured: false,
-    items: [
-      { ok: true, text: "Solicitud de recetas" },
-      { ok: true, text: "Turnos ilimitados" },
-      { ok: true, text: "Hasta 5 asistentes" },
-      { ok: true, text: "Reportes y estadísticas" },
-      { ok: true, text: "Soporte prioritario" },
-      { ok: true, text: "Módulo rehabilitación" },
-    ],
-  },
-];
+const PLANS = PLANES.map((plan) => ({
+  name: plan.nombre,
+  amount: plan.precio,
+  period: "/mes",
+  desc: plan.descripcion,
+  cta: plan.cta,
+  featured: plan.destacado,
+  items: plan.items,
+}));
 
 const TESTIMONIALS = [
   {
@@ -350,6 +293,7 @@ export default function LandingPage() {
               </div>
             ))}
           </div>
+          <p className="tm-pricing-nota">{NOTA_TURNOS_ONLINE}</p>
         </div>
       </section>
 

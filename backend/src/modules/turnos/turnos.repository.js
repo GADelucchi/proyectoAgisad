@@ -1,4 +1,7 @@
 const { query, pool } = require('../../db/query')
+const { AHORA_SQL, HOY_SQL } = require('../../db/fechas.sql')
+
+const ORIGENES = new Set(['paciente', 'agenda'])
 
 function toMinutes(value) {
   const [h, m] = String(value || '').slice(0, 5).split(':').map(Number)
@@ -13,9 +16,9 @@ async function insertTurno(data) {
 
   const sql = `
     INSERT INTO turnos (
-      id_paciente, id_medico, id_clinica, id_tipo_turno, fecha, hora_inicio, hora_fin, estado, motivo
+      id_paciente, id_medico, id_clinica, id_tipo_turno, fecha, hora_inicio, hora_fin, estado, motivo, origen
     ) VALUES (
-      :idPaciente, :idMedico, :idClinica, :idTipoTurno, :fecha, :horaInicio, :horaFin, 'pendiente', :motivo
+      :idPaciente, :idMedico, :idClinica, :idTipoTurno, :fecha, :horaInicio, :horaFin, 'pendiente', :motivo, :origen
     )
   `
 
@@ -76,6 +79,7 @@ async function insertTurno(data) {
       horaInicio: data.hora,
       horaFin: horaFin,
       motivo: data.motivoConsulta || null,
+      origen: ORIGENES.has(data.origen) ? data.origen : 'agenda',
     })
     const idTurno = result.insertId
 
@@ -262,7 +266,7 @@ async function findTipoTurnoById(idTipoTurno, idMedico) {
 
 async function findMedicoNotifInfoById(idMedico) {
   const rows = await query(
-    `SELECT m.id_medico, m.nombre, m.apellido, u.email,
+    `SELECT m.id_medico, m.nombre, m.apellido, m.tratamiento, u.email,
             COALESCE(m.notif_turno_nuevo, 1) AS notif_turno_nuevo,
             COALESCE(m.notif_cancelacion, 1) AS notif_cancelacion
      FROM medicos m
@@ -276,22 +280,104 @@ async function findMedicoNotifInfoById(idMedico) {
 
 async function findTurnoResumenById(idTurno) {
   const rows = await query(
-    `SELECT t.id_turno, t.id_medico, t.id_paciente,
+    `SELECT t.id_turno, t.id_medico, t.id_paciente, t.id_clinica,
             DATE_FORMAT(t.fecha, '%d/%m/%Y') AS fecha,
             DATE_FORMAT(t.hora_inicio, '%H:%i') AS hora,
+            DATE_FORMAT(t.hora_fin, '%H:%i') AS hora_fin,
             t.estado,
+            t.origen,
             p.nombre AS paciente_nombre,
             p.apellido AS paciente_apellido,
+            up.email AS paciente_email,
+            up.activo AS paciente_activo,
+            c.nombre AS clinica_nombre,
+            c.direccion AS clinica_direccion,
+            c.link AS clinica_link,
+            ci.nombre AS clinica_ciudad,
             tt.nombre AS tipo_turno_nombre,
             tt.notificar_nuevo AS tipo_notificar_nuevo
      FROM turnos t
      INNER JOIN pacientes p ON p.id_paciente = t.id_paciente
+     INNER JOIN usuarios up ON up.id_usuario = p.id_usuario
+     LEFT JOIN clinicas c ON c.id_clinica = t.id_clinica
+     LEFT JOIN ciudades ci ON ci.id_ciudad = c.id_ciudad
      LEFT JOIN medico_tipos_turno tt ON tt.id_tipo_turno = t.id_tipo_turno
      WHERE t.id_turno = :idTurno
      LIMIT 1`,
     { idTurno }
   )
   return rows[0] || null
+}
+
+/**
+ * Turnos online del mes del turno pedido, para el límite del plan: solo los
+ * que reservó un paciente y no se cancelaron. Los que carga el profesional o
+ * su asistente desde la agenda no cuentan.
+ */
+async function countTurnosPacienteDelMes({ idMedico, fecha }) {
+  const rows = await query(
+    `SELECT COUNT(*) AS total
+     FROM turnos
+     WHERE id_medico = :idMedico
+       AND origen = 'paciente'
+       AND estado NOT IN ('cancelado', 'cancelado_paciente', 'cancelado_clinica')
+       AND fecha >= DATE_FORMAT(:fecha, '%Y-%m-01')
+       AND fecha < DATE_FORMAT(:fecha, '%Y-%m-01') + INTERVAL 1 MONTH`,
+    { idMedico, fecha }
+  )
+  return Number(rows[0]?.total || 0)
+}
+
+const MAX_INTENTOS_RECORDATORIO = 3
+
+/**
+ * Turnos de mañana que todavía esperan su recordatorio: pendientes o
+ * confirmados, de un paciente activo con email, sin recordatorio enviado y
+ * con menos de 3 intentos fallidos. Si el plan lo permite lo decide el job.
+ */
+async function findTurnosParaRecordatorio({ limite = 200 } = {}) {
+  return query(
+    `SELECT t.id_turno, t.id_medico
+     FROM turnos t
+     INNER JOIN pacientes p ON p.id_paciente = t.id_paciente
+     INNER JOIN usuarios up ON up.id_usuario = p.id_usuario
+     WHERE t.fecha = ${HOY_SQL} + INTERVAL 1 DAY
+       AND t.estado IN ('pendiente', 'confirmado')
+       AND t.recordatorio_enviado_en IS NULL
+       AND t.recordatorio_intentos < ${MAX_INTENTOS_RECORDATORIO}
+       AND up.activo = 1
+       AND up.email IS NOT NULL
+     ORDER BY t.hora_inicio, t.id_turno
+     LIMIT ${Number(limite) > 0 ? Math.floor(Number(limite)) : 200}`
+  )
+}
+
+/**
+ * Reserva el envío de un recordatorio: solo una instancia (o una corrida) lo
+ * gana. Devuelve true si esta llamada se lo quedó.
+ */
+async function reservarRecordatorio(idTurno) {
+  const result = await query(
+    `UPDATE turnos
+     SET recordatorio_enviado_en = ${AHORA_SQL}
+     WHERE id_turno = :idTurno
+       AND recordatorio_enviado_en IS NULL
+       AND recordatorio_intentos < ${MAX_INTENTOS_RECORDATORIO}
+       AND estado IN ('pendiente', 'confirmado')`,
+    { idTurno }
+  )
+  return Number(result?.affectedRows || 0) === 1
+}
+
+/** Si el envío falló, libera la reserva y suma un intento. */
+async function liberarRecordatorio(idTurno) {
+  await query(
+    `UPDATE turnos
+     SET recordatorio_enviado_en = NULL,
+         recordatorio_intentos = recordatorio_intentos + 1
+     WHERE id_turno = :idTurno`,
+    { idTurno }
+  )
 }
 
 async function findTurnosTomadosPorClinica({ idClinica, fecha }) {
@@ -351,6 +437,10 @@ module.exports = {
   findTipoTurnoById,
   findMedicoNotifInfoById,
   findTurnoResumenById,
+  countTurnosPacienteDelMes,
+  findTurnosParaRecordatorio,
+  reservarRecordatorio,
+  liberarRecordatorio,
   findTurnosTomadosPorClinica,
   findTurnosTomadosPorClinicaRango,
   reporteUsoPorClinica,

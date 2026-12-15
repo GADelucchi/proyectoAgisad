@@ -5,6 +5,7 @@ import Button from '../../components/ui/Button'
 import { authApi } from '../../services/auth.api'
 import { gerentesApi } from '../../services/gerentes.api'
 import { ApiError } from '../../services/apiClient'
+import ReporteEstadisticas from '../../components/reportes/ReporteEstadisticas'
 
 const ESTADO_LABEL = {
   pendiente: 'Pendiente',
@@ -221,6 +222,14 @@ export default function PanelGerentePage() {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="surface-raised" style={{ padding: '2rem' }}>
+          <h2 style={{ marginTop: 0 }}>Reportes y estadísticas</h2>
+          <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>
+            Turnos, asistencia y cancelaciones de tus clínicas, por profesional.
+          </p>
+          <ReporteEstadisticas modo="gerente" />
         </div>
 
         <AltaAsistenteForm

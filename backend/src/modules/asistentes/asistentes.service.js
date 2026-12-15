@@ -13,6 +13,9 @@ const {
   asistenteVinculadoAMedico,
   findAsistenteIdByUserId,
   findAsistenteAccessByUserId,
+  countAsistentesActivosByMedico,
+  countAsistentesActivosByGerente,
+  findPermisosAsistenteMedico,
 } = require('./asistentes.repository')
 const { assertUserFeatureByUserId, assertMedicoFeatureByMedicoId } = require('../membresias/membresias.service')
 const acceso = require('../acceso/acceso.service')
@@ -47,22 +50,60 @@ async function ensureUsername(email, desiredUsername) {
 
 /**
  * Médico sobre cuyos asistentes se opera: el médico, siempre el propio
- * (id_medico es opcional); el admin, el que indique.
+ * (id_medico es opcional); el admin, el que indique. Devuelve también la
+ * membresía que lo habilita, para controlar el límite de asistentes.
  */
 async function resolveMedicoDeAsistentes({ idMedico, requesterIdUsuario, requesterRol }) {
   const target = await acceso.resolverMedicoAccesible({ idMedico, requesterIdUsuario, requesterRol })
 
-  await assertMedicoFeatureByMedicoId({
+  const membership = await assertMedicoFeatureByMedicoId({
     idMedico: target,
     feature: 'permite_asistentes',
     denyMessage: 'Tu plan actual no permite gestionar asistentes',
   })
 
-  return target
+  return { target, membership }
+}
+
+function limiteAsistentes(membership) {
+  const limite = membership?.limite_asistentes
+  return limite === null || limite === undefined ? null : Number(limite)
+}
+
+function mensajeLimiteAsistentes(limite, { puedeBloquear }) {
+  const cupo = limite === 1 ? '1 asistente activo' : `${limite} asistentes activos`
+  return puedeBloquear
+    ? `Tu plan permite hasta ${cupo}. Bloqueá uno que ya no uses o pasate a un plan superior.`
+    : `Tu plan permite hasta ${cupo}.`
+}
+
+/**
+ * Corta el alta (o el desbloqueo) si el médico o el gerente ya usa todos los
+ * asistentes de su plan. El admin no tiene límite.
+ */
+async function assertCupoAsistentes({ requester, membership, idMedico }) {
+  const limite = limiteAsistentes(membership)
+  if (limite === null) return
+
+  let usados = 0
+  if (requester?.rol === 'medico') {
+    usados = await countAsistentesActivosByMedico(idMedico)
+  } else if (requester?.rol === 'gerente') {
+    const idGerente = await findGerenteIdByUserId(requester.idUsuario)
+    usados = idGerente ? await countAsistentesActivosByGerente(idGerente) : 0
+  } else {
+    return
+  }
+
+  if (usados >= limite) {
+    throw new HttpError(403, mensajeLimiteAsistentes(limite, { puedeBloquear: requester.rol === 'medico' }), {
+      code: 'LIMITE_ASISTENTES',
+    })
+  }
 }
 
 async function listAsistentes({ idMedico, requesterIdUsuario, requesterRol }) {
-  const target = await resolveMedicoDeAsistentes({ idMedico, requesterIdUsuario, requesterRol })
+  const { target } = await resolveMedicoDeAsistentes({ idMedico, requesterIdUsuario, requesterRol })
   return listAsistentesByMedico(target)
 }
 
@@ -88,7 +129,7 @@ async function getAsistente({ idAsistente, requesterIdUsuario, requesterRol }) {
 }
 
 async function patchPermisos({ idAsistente, idMedico, permisos, requesterIdUsuario, requesterRol }) {
-  const target = await resolveMedicoDeAsistentes({ idMedico, requesterIdUsuario, requesterRol })
+  const { target, membership } = await resolveMedicoDeAsistentes({ idMedico, requesterIdUsuario, requesterRol })
 
   const asistente = await findAsistenteById(Number(idAsistente))
   if (!asistente) throw new HttpError(404, 'Asistente no encontrado')
@@ -97,6 +138,16 @@ async function patchPermisos({ idAsistente, idMedico, permisos, requesterIdUsuar
   // "adoptar" al asistente de otro médico.
   if (requesterRol !== 'admin' && !(await asistenteVinculadoAMedico({ idAsistente: Number(idAsistente), idMedico: target }))) {
     throw new HttpError(404, 'Asistente no encontrado')
+  }
+
+  // Desbloquear vuelve a ocupar un lugar del plan. upsertPermisos toma
+  // bloqueado = 0 si no viene, así que un PATCH sin ese campo también desbloquea.
+  if (requesterRol === 'medico') {
+    const actuales = await findPermisosAsistenteMedico({ idAsistente: Number(idAsistente), idMedico: target })
+    const quedaBloqueado = Boolean(Number(permisos?.bloqueado ?? 0))
+    if (actuales && Number(actuales.bloqueado) && !quedaBloqueado) {
+      await assertCupoAsistentes({ requester: { rol: requesterRol, idUsuario: requesterIdUsuario }, membership, idMedico: target })
+    }
   }
 
   await upsertPermisos(Number(idAsistente), target, permisos)
@@ -152,8 +203,9 @@ async function createAsistente(input, requester) {
   const apellido = validateName(input.apellido, 'El apellido')
   const telefono = validatePhoneNumber(input.telefono, false)
 
+  let membership = null
   if (requester?.rol === 'medico' || requester?.rol === 'gerente') {
-    await assertUserFeatureByUserId({
+    membership = await assertUserFeatureByUserId({
       idUsuario: requester.idUsuario,
       feature: 'permite_asistentes',
       denyMessage: 'Tu plan actual no permite gestionar asistentes',
@@ -161,6 +213,10 @@ async function createAsistente(input, requester) {
   }
 
   const { idMedico, clinicasPermitidas } = await resolveDestinoAsistente(input, requester)
+
+  if (membership) {
+    await assertCupoAsistentes({ requester, membership, idMedico })
+  }
 
   const pedidas = (Array.isArray(input.clinic_ids) ? input.clinic_ids : []).map(Number).filter(Boolean)
   const clinicIds = clinicasPermitidas

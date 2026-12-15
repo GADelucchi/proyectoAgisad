@@ -6,6 +6,7 @@ const {
   isSlotBlocked,
   unirFranjas,
   armarSlots,
+  marcarPasados,
   estadoDelDia,
 } = require('../../../src/utils/slots')
 
@@ -140,5 +141,29 @@ describe('estadoDelDia', () => {
     [[], 'sin-horarios'],
   ])('%#: %p', (slots, estado) => {
     expect(estadoDelDia(slots)).toBe(estado)
+  })
+})
+
+describe('marcarPasados', () => {
+  const slots = [{ hora: '09:00:00', libre: true }, { hora: '10:00:00', libre: true }, { hora: '11:00:00', libre: false }]
+  const ahora = new Date(2026, 9, 19, 10, 0) // lunes 19/10/2026 10:00 (hora local)
+
+  it('hoy: pasado todo lo que ya empezó, incluido el que empieza ahora', () => {
+    expect(marcarPasados('2026-10-19', slots, ahora).map((s) => s.pasado)).toEqual([true, true, false])
+  })
+
+  it('un día anterior es todo pasado y uno posterior nada', () => {
+    expect(marcarPasados('2026-10-18', slots, ahora).every((s) => s.pasado)).toBe(true)
+    expect(marcarPasados('2026-10-20', slots, ahora).some((s) => s.pasado)).toBe(false)
+  })
+
+  it('no toca libre: el profesional puede cargar un turno pasado', () => {
+    expect(marcarPasados('2026-10-18', slots, ahora).map((s) => s.libre)).toEqual([true, true, false])
+  })
+
+  it('un día con solo horarios libres ya pasados no figura disponible', () => {
+    expect(estadoDelDia(marcarPasados('2026-10-19', slots.slice(0, 2), ahora))).toBe('sin-horarios')
+    expect(estadoDelDia(marcarPasados('2026-10-19', slots, ahora))).toBe('sin-horarios')
+    expect(estadoDelDia(marcarPasados('2026-10-19', [{ hora: '12:00:00', libre: true }], ahora))).toBe('disponible')
   })
 })

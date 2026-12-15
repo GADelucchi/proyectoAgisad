@@ -4,7 +4,7 @@ const turnosRepo = require('../turnos/turnos.repository')
 const { assertMedicoFeatureByMedicoId, assertOwnMembershipActive } = require('../membresias/membresias.service')
 const { validateTextField } = require('../../utils/validators')
 const { sendSolicitudConsultorioEmail, sendSolicitudResueltaEmail } = require('../../utils/mailer')
-const { toMinutes, getDayOfWeek, armarSlots, estadoDelDia } = require('../../utils/slots')
+const { toMinutes, getDayOfWeek, armarSlots, marcarPasados, estadoDelDia } = require('../../utils/slots')
 
 const DAY_TO_INDEX = { Dom: 0, Lun: 1, Mar: 2, Mie: 3, Jue: 4, Vie: 5, Sab: 6 }
 
@@ -268,7 +268,7 @@ async function getDisponibilidadCompartida({ idClinica, fecha, duracionMinutos =
     fecha,
     dia_semana: diaSemana,
     duracion_minutos: duracionPedida,
-    slots: calcularSlotsCompartido({ franjas, extras, bloqueos, tomados, duracionMinutos }),
+    slots: marcarPasados(fecha, calcularSlotsCompartido({ franjas, extras, bloqueos, tomados, duracionMinutos })),
   }
 }
 
@@ -282,13 +282,13 @@ async function getResumenDisponibilidadCompartida({ idClinica, desde, hasta, fec
   const dias = fechas.map((fecha) => {
     const diaSemana = getDayOfWeek(fecha)
     const delDia = excepciones.filter((e) => e.fecha === fecha)
-    const slots = calcularSlotsCompartido({
+    const slots = marcarPasados(fecha, calcularSlotsCompartido({
       franjas: rangos.filter((r) => Number(r.dia_semana) === diaSemana),
       extras: delDia.filter((e) => e.tipo === 'extra'),
       bloqueos: delDia.filter((e) => e.tipo === 'bloqueo'),
       tomados: tomados.filter((t) => t.fecha === fecha),
       duracionMinutos,
-    })
+    }))
     return { fecha, estado: estadoDelDia(slots) }
   })
 

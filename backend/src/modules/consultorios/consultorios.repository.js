@@ -1,4 +1,5 @@
 const { query, pool } = require('../../db/query')
+const { vigenteSql } = require('../membresias/vigencia.sql')
 
 async function findPropietarioByUserId(idUsuario) {
   const rows = await query(
@@ -13,9 +14,10 @@ async function findPropietarioByUserId(idUsuario) {
 
 async function findMedicoByUserId(idUsuario) {
   const rows = await query(
-    `SELECT id_medico, nombre, apellido
-     FROM medicos
-     WHERE id_usuario = :idUsuario
+    `SELECT m.id_medico, m.nombre, m.apellido, m.tratamiento, u.email
+     FROM medicos m
+     INNER JOIN usuarios u ON u.id_usuario = m.id_usuario
+     WHERE m.id_usuario = :idUsuario
      LIMIT 1`,
     { idUsuario }
   )
@@ -90,11 +92,7 @@ const OWNER_JOIN = `
   )`
 
 const OWNER_OPERATIVO = `
-  ms.estado = 'activa'
-  AND (
-    (ms.es_trial = 1 AND (ms.fecha_fin_trial IS NULL OR ms.fecha_fin_trial >= CURDATE()))
-    OR (ms.es_trial = 0 AND (ms.pagado_hasta IS NULL OR ms.pagado_hasta >= CURDATE()))
-  )
+  ${vigenteSql('ms')}
   AND (
     pr.id_propietario IS NOT NULL
     OR EXISTS (

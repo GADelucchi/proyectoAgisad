@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs')
 const HttpError = require('../../utils/httpError')
 const { pool } = require('../../db/query')
+const { HOY_SQL } = require('../../db/fechas.sql')
 const {
   findUserByEmail,
   findUserById,
@@ -128,7 +129,25 @@ async function getMedicosSchemaFlags(conn) {
     hasIdEspecialidad: fields.has('id_especialidad'),
     hasMatricula: fields.has('matricula'),
     hasMatriculaProv: fields.has('matricula_prov'),
+    hasTratamiento: fields.has('tratamiento'),
   }
+}
+
+const TRATAMIENTOS = { dr: 'Dr.', dra: 'Dra.', lic: 'Lic.' }
+
+/**
+ * Cómo se nombra al profesional en los mails: "Dr.", "Dra.", "Lic." o nada.
+ * Vacío es válido (se usa solo el nombre).
+ */
+function validarTratamiento(value) {
+  if (value === undefined || value === null) return null
+  const clave = String(value).trim().toLowerCase().replace(/\.$/, '')
+  if (!clave) return null
+  const tratamiento = TRATAMIENTOS[clave]
+  if (!tratamiento) {
+    throw new HttpError(400, 'El tratamiento tiene que ser Dr., Dra., Lic. o ninguno')
+  }
+  return tratamiento
 }
 
 async function tableExists(conn, tableName) {
@@ -228,7 +247,7 @@ async function createMembershipForUser(conn, { userId, plan }) {
           fecha_fin_trial,
           es_trial,
           auto_renueva
-        ) VALUES (?, ?, ?, 'activa', CURDATE(), DATE_ADD(CURDATE(), INTERVAL 30 DAY), ?, DATE_ADD(CURDATE(), INTERVAL 30 DAY), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 30 DAY), 1, 0)`,
+        ) VALUES (?, ?, ?, 'activa', ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), ?, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), 1, 0)`,
         [userId, resolvedPlan.idPlan, planCode, precioMensual]
       )
       return
@@ -247,7 +266,7 @@ async function createMembershipForUser(conn, { userId, plan }) {
         fecha_fin_trial,
         es_trial,
         auto_renueva
-      ) VALUES (?, ?, 'activa', CURDATE(), DATE_ADD(CURDATE(), INTERVAL 30 DAY), ?, DATE_ADD(CURDATE(), INTERVAL 30 DAY), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 30 DAY), 1, 0)`,
+      ) VALUES (?, ?, 'activa', ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), ?, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL 30 DAY), 1, 0)`,
       [userId, planCode, precioMensual]
     )
   } catch (err) {
@@ -260,7 +279,7 @@ async function createMembershipForUser(conn, { userId, plan }) {
         estado,
         fecha_inicio,
         auto_renueva
-      ) VALUES (?, ?, 'activa', CURDATE(), 0)`,
+      ) VALUES (?, ?, 'activa', ${HOY_SQL}, 0)`,
       [userId, planCode]
     )
   }
@@ -427,6 +446,7 @@ async function registerMedico(input) {
   const plan = validarPlanRegistrable(input.plan, 'medico')
   const validatedTelefono = validatePhoneNumber(input.telefono, false)
   const validatedBio = validateTextField(input.bio, 500, 'La biografía', false)
+  const tratamiento = validarTratamiento(input.tratamiento)
 
   const conn = await pool.getConnection()
 
@@ -488,6 +508,13 @@ async function registerMedico(input) {
       )
     } else {
       throw new HttpError(500, 'Esquema de tabla medicos no soportado')
+    }
+
+    if (tratamiento && schema.hasTratamiento) {
+      await conn.execute('UPDATE medicos SET tratamiento = ? WHERE id_medico = ?', [
+        tratamiento,
+        medicoResult.insertId,
+      ])
     }
 
     await createMembershipForUser(conn, {

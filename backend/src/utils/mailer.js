@@ -59,8 +59,6 @@ console.log(`[mailer] NODE_ENV        : ${env.NODE_ENV || '(sin definir)'}`)
 console.log(`[mailer] modo            : ${modo} (${motivo})`)
 console.log(`[mailer] API key         : ${pistaKey(API_KEY)}`)
 console.log(`[mailer] MAIL_FROM       : ${env.MAIL_FROM || '(ausente)'}`)
-console.log(`[mailer] MAIL_FROM_RECETAS: ${env.MAIL_FROM_RECETAS || '(ausente)'}`)
-console.log(`[mailer] MAIL_FROM_TURNOS : ${env.MAIL_FROM_TURNOS || '(ausente)'}`)
 if (modo === 'roto') {
   console.error(`[mailer] ⚠️  LOS MAILS NO SE VAN A ENVIAR: ${motivo}`)
 }
@@ -72,7 +70,7 @@ const resend = modo === 'resend' ? new Resend(API_KEY) : null
  * Punto único de envío. Todas las funciones de abajo pasan por acá, así que
  * cualquier mail queda registrado en el log con su resultado.
  */
-async function enviar({ from, to, subject, text }) {
+async function enviar({ from, to, subject, text, replyTo }) {
   const destino = Array.isArray(to) ? to.join(', ') : to
 
   if (modo === 'simulado') {
@@ -80,6 +78,7 @@ async function enviar({ from, to, subject, text }) {
     console.log(`   De:      ${from}`)
     console.log(`   Para:    ${destino}`)
     console.log(`   Asunto:  ${subject}`)
+    if (replyTo) console.log(`   Responder a: ${replyTo}`)
     console.log('   ---')
     console.log(text || '')
     console.log('---\n')
@@ -101,6 +100,7 @@ async function enviar({ from, to, subject, text }) {
       to: Array.isArray(to) ? to : [to],
       subject,
       text,
+      ...(replyTo ? { replyTo } : {}),
     }))
   } catch (err) {
     // Error de red/DNS/timeout: nunca llegó a la API.
@@ -119,8 +119,99 @@ async function enviar({ from, to, subject, text }) {
   return data
 }
 
-// Mantiene la interfaz que ya usaban todas las funciones de este archivo.
-const transporter = { sendMail: enviar }
+// ── Remitente y asunto ────────────────────────────────────────────────────
+//
+// Todos los mails salen de MAIL_FROM (un único remitente del dominio
+// verificado en Resend). Lo que cambia es el prefijo del asunto, para que se
+// pueda filtrar en la bandeja: [Turno], [Receta], [Mensaje] o [Notificación].
+
+const CATEGORIAS = {
+  turno: 'Turno',
+  receta: 'Receta',
+  mensaje: 'Mensaje',
+  notificacion: 'Notificación',
+}
+
+function remitente() {
+  const from = String(env.MAIL_FROM || '').trim()
+  if (!from || from.includes('<')) return from
+  return `Agisad <${from}>`
+}
+
+function unaLinea(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim()
+}
+
+function asunto(categoria, texto) {
+  const prefijo = CATEGORIAS[categoria]
+  if (!prefijo) throw new Error(`Categoría de mail desconocida: ${categoria}`)
+  return `[${prefijo}] ${unaLinea(texto)}`
+}
+
+function emailValido(value) {
+  return typeof value === 'string' && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value.trim())
+}
+
+/**
+ * "Dra. Ana Pérez" si el profesional cargó cómo quiere que lo nombren; si no,
+ * solo el nombre. Antes se ponía siempre "Dr./Dra.", que no le corresponde a
+ * una licenciada en nutrición o en psicología.
+ */
+function nombreProfesional(medico) {
+  const partes = [medico?.tratamiento, medico?.nombre, medico?.apellido]
+    .map((p) => unaLinea(p))
+    .filter(Boolean)
+  return partes.join(' ') || 'el profesional'
+}
+
+function nombrePersona(persona) {
+  return [persona?.nombre, persona?.apellido].map((p) => unaLinea(p)).filter(Boolean).join(' ')
+}
+
+/** "Texto — Ana Paz", o solo "Texto" si no hay nombre. */
+function conNombre(textoAsunto, persona) {
+  const nombre = nombrePersona(persona)
+  return nombre ? `${textoAsunto} — ${nombre}` : textoAsunto
+}
+
+function rangoHorario(hora, horaFin) {
+  return horaFin ? `${hora} a ${horaFin} h` : `${hora} h`
+}
+
+/**
+ * Dónde es el turno, para el mail del paciente: dirección o link si es virtual.
+ */
+function lineasLugar(clinica) {
+  if (!clinica) return []
+  const lineas = []
+  if (clinica.nombre) lineas.push(`Consultorio: ${unaLinea(clinica.nombre)}`)
+  if (clinica.direccion) {
+    const ciudad = clinica.ciudad ? `, ${unaLinea(clinica.ciudad)}` : ''
+    lineas.push(`Dirección: ${unaLinea(clinica.direccion)}${ciudad}`)
+  }
+  if (clinica.link) lineas.push(`Link de la consulta: ${unaLinea(clinica.link)}`)
+  return lineas
+}
+
+function linkCancelar(idMedico) {
+  return `${env.FRONTEND_URL}/paciente/cancelar/${Number(idMedico)}`
+}
+
+function texto(lineas) {
+  return lineas.filter((line) => line !== null && line !== undefined).join('\n')
+}
+
+async function enviarMail({ categoria, to, subject, text, replyTo }) {
+  return enviar({
+    from: remitente(),
+    to,
+    subject: asunto(categoria, subject),
+    text,
+    replyTo: emailValido(replyTo) ? replyTo.trim() : undefined,
+  })
+}
+
+// ── Notificaciones de cuenta ─────────────────────────────────────────────
 
 /**
  * Envía el correo de recuperación de contraseña.
@@ -129,11 +220,11 @@ const transporter = { sendMail: enviar }
 async function sendPasswordResetEmail({ to, token }) {
   const link = `${env.FRONTEND_URL}/nueva-password/${token}`
 
-  await transporter.sendMail({
-    from: env.MAIL_FROM,
+  await enviarMail({
+    categoria: 'notificacion',
     to,
-    subject: 'Recuperación de contraseña — Agisad',
-    text: [
+    subject: 'Recuperación de contraseña',
+    text: texto([
       'Recibimos una solicitud para restablecer la contraseña de tu cuenta en Agisad.',
       '',
       'Hacé clic en el siguiente enlace para crear una nueva contraseña:',
@@ -144,69 +235,16 @@ async function sendPasswordResetEmail({ to, token }) {
       'Si no solicitaste este cambio, podés ignorar este mensaje.',
       '',
       '— Agisad',
-    ].join('\n'),
-  })
-}
-
-async function sendRecetaSolicitudEmail({ to, medico, paciente, tipo, items }) {
-  const tipoLabel = tipo === 'urgente' ? 'Urgente (24 h)' : 'Estándar (7 días)'
-  const itemsText = items
-    .map((item, idx) => `${idx + 1}. ${item.medicamento}${item.dosis ? ` — ${item.dosis}` : ''}`)
-    .join('\n')
-
-  await transporter.sendMail({
-    from: env.MAIL_FROM_RECETAS,
-    to,
-    subject: `Solicitud de receta ${tipo === 'urgente' ? 'urgente' : 'estándar'} — Agisad`,
-    text: [
-      'Nueva solicitud de receta recibida en Agisad.',
-      '',
-      `Médico: Dr./Dra. ${medico.nombre} ${medico.apellido}`,
-      `Paciente: ${paciente.nombre} ${paciente.apellido}`,
-      `DNI paciente: ${paciente.dni || 'N/D'}`,
-      `Email paciente: ${paciente.email || 'N/D'}`,
-      `Obra social: ${paciente.obra_social || 'Particular / Sin cobertura'}`,
-      `Nro afiliado: ${paciente.nro_obra_social || 'N/D'}`,
-      `Tipo de receta: ${tipoLabel}`,
-      '',
-      'Detalle solicitado:',
-      itemsText,
-      '',
-      '— Agisad',
-    ].join('\n'),
-  })
-}
-
-async function sendPacienteMensajeEmail({ to, medico, paciente, asunto, mensaje }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM_RECETAS,
-    to,
-    subject: `Nuevo mensaje de paciente — ${asunto}`,
-    text: [
-      'Nuevo mensaje recibido en Agisad.',
-      '',
-      `Medico: Dr./Dra. ${medico.nombre} ${medico.apellido}`,
-      `Paciente: ${paciente.nombre} ${paciente.apellido}`,
-      `DNI paciente: ${paciente.dni || 'N/D'}`,
-      `Email paciente: ${paciente.email || 'N/D'}`,
-      `Obra social: ${paciente.obra_social || 'Particular / Sin cobertura'}`,
-      `Nro afiliado: ${paciente.nro_obra_social || 'N/D'}`,
-      '',
-      `Asunto: ${asunto}`,
-      'Mensaje:',
-      mensaje,
-      '',
-      '— Agisad',
-    ].join('\n'),
+    ]),
   })
 }
 
 async function sendVerificacionEmailCodigo({ to, codigo }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM,
+  await enviarMail({
+    categoria: 'notificacion',
     to,
-    subject: 'Verificá tu email — Agisad',
-    text: [
+    subject: 'Verificá tu email',
+    text: texto([
       'Bienvenido a Agisad.',
       '',
       'Tu código de verificación es:',
@@ -219,17 +257,18 @@ async function sendVerificacionEmailCodigo({ to, codigo }) {
       'Si no creaste una cuenta en Agisad, podés ignorar este mensaje.',
       '',
       '— Agisad',
-    ].join('\n'),
+    ]),
   })
 }
 
 async function sendInvitacionMedicoEmail({ to, gerente, clinica, link }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM,
+  const quien = nombrePersona(gerente)
+  await enviarMail({
+    categoria: 'notificacion',
     to,
-    subject: `${gerente.nombre} ${gerente.apellido} te invitó a sumarte en Agisad`,
-    text: [
-      `${gerente.nombre} ${gerente.apellido} te invitó a atender en "${clinica.nombre}" a través de Agisad.`,
+    subject: `${quien} te invitó a sumarte a Agisad`,
+    text: texto([
+      `${quien} te invitó a atender en "${unaLinea(clinica.nombre)}" a través de Agisad.`,
       '',
       'Hacé clic en el siguiente enlace para aceptar la invitación:',
       link,
@@ -237,81 +276,226 @@ async function sendInvitacionMedicoEmail({ to, gerente, clinica, link }) {
       'El enlace es personal, de un solo uso, y expira en 7 días.',
       '',
       '— Agisad',
-    ].join('\n'),
-  })
-}
-
-async function sendTurnoNuevoEmail({ to, medico, paciente, fecha, hora, tipoNombre }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM_TURNOS,
-    to,
-    subject: tipoNombre ? `Nuevo turno (${tipoNombre}) — Agisad` : 'Nuevo turno agendado — Agisad',
-    text: [
-      `Se agendó un nuevo turno con Dr./Dra. ${medico.nombre} ${medico.apellido}.`,
-      '',
-      `Paciente: ${paciente?.nombre || ''} ${paciente?.apellido || ''}`.trim(),
-      `Fecha: ${fecha}`,
-      `Hora: ${hora}`,
-      tipoNombre ? `Tipo de turno: ${tipoNombre}` : null,
-      '',
-      '— Agisad',
-    ].filter((line) => line !== null).join('\n'),
-  })
-}
-
-async function sendTurnoCanceladoEmail({ to, medico, paciente, fecha, hora, canceladoPor }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM_TURNOS,
-    to,
-    subject: 'Turno cancelado — Agisad',
-    text: [
-      `Se canceló un turno con Dr./Dra. ${medico.nombre} ${medico.apellido}.`,
-      '',
-      `Paciente: ${paciente?.nombre || ''} ${paciente?.apellido || ''}`.trim(),
-      `Fecha: ${fecha}`,
-      `Hora: ${hora}`,
-      canceladoPor ? `Cancelado por: ${canceladoPor}` : null,
-      '',
-      '— Agisad',
-    ].filter((line) => line !== null).join('\n'),
+    ]),
   })
 }
 
 async function sendSolicitudConsultorioEmail({ to, medico, consultorio, mensaje }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM_TURNOS,
+  await enviarMail({
+    categoria: 'notificacion',
     to,
-    subject: `Solicitud para usar "${consultorio.nombre}" — Agisad`,
-    text: [
-      `Dr./Dra. ${medico.nombre} ${medico.apellido} solicitó vincularse a tu consultorio "${consultorio.nombre}".`,
+    subject: `Solicitud para usar "${consultorio.nombre}"`,
+    replyTo: medico?.email,
+    text: texto([
+      `${nombreProfesional(medico)} solicitó vincularse a tu consultorio "${unaLinea(consultorio.nombre)}".`,
       '',
       mensaje ? `Mensaje: ${mensaje}` : null,
-      '',
+      mensaje ? '' : null,
       'Entrá a Agisad para aceptar o rechazar la solicitud.',
       '',
       '— Agisad',
-    ].filter((line) => line !== null).join('\n'),
+    ]),
   })
 }
 
 async function sendSolicitudResueltaEmail({ to, consultorio, aprobada, motivo }) {
-  await transporter.sendMail({
-    from: env.MAIL_FROM_TURNOS,
+  await enviarMail({
+    categoria: 'notificacion',
     to,
     subject: aprobada
-      ? `Solicitud aprobada — ${consultorio.nombre}`
-      : `Solicitud rechazada — ${consultorio.nombre}`,
-    text: [
+      ? `Solicitud aprobada: ${consultorio.nombre}`
+      : `Solicitud rechazada: ${consultorio.nombre}`,
+    text: texto([
       aprobada
-        ? `Tu solicitud para usar el consultorio "${consultorio.nombre}" fue aprobada.`
-        : `Tu solicitud para usar el consultorio "${consultorio.nombre}" fue rechazada.`,
+        ? `Tu solicitud para usar el consultorio "${unaLinea(consultorio.nombre)}" fue aprobada.`
+        : `Tu solicitud para usar el consultorio "${unaLinea(consultorio.nombre)}" fue rechazada.`,
       '',
       aprobada
         ? 'Ya podés ver sus horarios disponibles y agendar desde tu panel.'
         : (motivo ? `Motivo: ${motivo}` : null),
       '',
       '— Agisad',
-    ].filter((line) => line !== null).join('\n'),
+    ]),
+  })
+}
+
+// ── Recetas y mensajes (al profesional; "Responder" le escribe al paciente) ─
+
+async function sendRecetaSolicitudEmail({ to, medico, paciente, tipo, items }) {
+  const urgente = tipo === 'urgente'
+  const tipoLabel = urgente ? 'Urgente (24 h)' : 'Estándar (7 días)'
+  const itemsText = items
+    .map((item, idx) => `${idx + 1}. ${item.medicamento}${item.dosis ? ` — ${item.dosis}` : ''}`)
+    .join('\n')
+
+  await enviarMail({
+    categoria: 'receta',
+    to,
+    subject: conNombre(`Solicitud ${urgente ? 'urgente' : 'estándar'}`, paciente),
+    replyTo: paciente?.email,
+    text: texto([
+      `Nueva solicitud de receta para ${nombreProfesional(medico)}.`,
+      '',
+      `Paciente: ${nombrePersona(paciente)}`,
+      `DNI paciente: ${paciente.dni || 'N/D'}`,
+      `Email paciente: ${paciente.email || 'N/D'}`,
+      `Obra social: ${paciente.obra_social || 'Particular / Sin cobertura'}`,
+      `Nro afiliado: ${paciente.nro_obra_social || 'N/D'}`,
+      `Tipo de receta: ${tipoLabel}`,
+      '',
+      'Detalle solicitado:',
+      itemsText,
+      '',
+      'Podés responderle al paciente respondiendo este mail.',
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+async function sendPacienteMensajeEmail({ to, medico, paciente, asunto: asuntoMensaje, mensaje }) {
+  await enviarMail({
+    categoria: 'mensaje',
+    to,
+    subject: conNombre(asuntoMensaje, paciente),
+    replyTo: paciente?.email,
+    text: texto([
+      `Nuevo mensaje para ${nombreProfesional(medico)}.`,
+      '',
+      `Paciente: ${nombrePersona(paciente)}`,
+      `DNI paciente: ${paciente.dni || 'N/D'}`,
+      `Email paciente: ${paciente.email || 'N/D'}`,
+      `Obra social: ${paciente.obra_social || 'Particular / Sin cobertura'}`,
+      `Nro afiliado: ${paciente.nro_obra_social || 'N/D'}`,
+      '',
+      `Asunto: ${asuntoMensaje}`,
+      'Mensaje:',
+      mensaje,
+      '',
+      'Podés responderle al paciente respondiendo este mail.',
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+// ── Turnos: al profesional ───────────────────────────────────────────────
+
+async function sendTurnoNuevoEmail({ to, medico, paciente, fecha, hora, horaFin, tipoNombre, clinica }) {
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: conNombre(`Nuevo turno ${fecha} ${hora} h`, paciente),
+    replyTo: paciente?.email,
+    text: texto([
+      `Se agendó un nuevo turno con ${nombreProfesional(medico)}.`,
+      '',
+      nombrePersona(paciente) ? `Paciente: ${nombrePersona(paciente)}` : null,
+      `Fecha: ${fecha}`,
+      `Horario: ${rangoHorario(hora, horaFin)}`,
+      clinica?.nombre ? `Consultorio: ${unaLinea(clinica.nombre)}` : null,
+      tipoNombre ? `Tipo de turno: ${tipoNombre}` : null,
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+async function sendTurnoCanceladoEmail({ to, medico, paciente, fecha, hora, horaFin, canceladoPor }) {
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: conNombre(`Turno cancelado ${fecha} ${hora} h`, paciente),
+    replyTo: paciente?.email,
+    text: texto([
+      `Se canceló un turno con ${nombreProfesional(medico)}.`,
+      '',
+      `Paciente: ${nombrePersona(paciente)}`,
+      `Fecha: ${fecha}`,
+      `Horario: ${rangoHorario(hora, horaFin)}`,
+      canceladoPor ? `Cancelado por: ${canceladoPor}` : null,
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+// ── Turnos: al paciente ("Responder" le escribe al profesional) ──────────
+
+async function sendTurnoConfirmadoPacienteEmail({ to, medico, paciente, fecha, hora, horaFin, clinica, tipoNombre }) {
+  const profesional = nombreProfesional(medico)
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: `Turno reservado con ${profesional}, ${fecha} ${hora} h`,
+    replyTo: medico?.email,
+    text: texto([
+      `Hola ${unaLinea(paciente?.nombre)}, tu turno quedó reservado.`,
+      '',
+      `Profesional: ${profesional}`,
+      `Fecha: ${fecha}`,
+      `Horario: ${rangoHorario(hora, horaFin)}`,
+      tipoNombre ? `Tipo de turno: ${tipoNombre}` : null,
+      ...lineasLugar(clinica),
+      '',
+      'Si no vas a poder asistir, cancelalo para liberar el horario:',
+      linkCancelar(medico?.id_medico),
+      '',
+      'Para consultas sobre el turno, respondé este mail y le llega al profesional.',
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+async function sendTurnoCanceladoPacienteEmail({ to, medico, paciente, fecha, hora, horaFin, canceladoPorPaciente }) {
+  const profesional = nombreProfesional(medico)
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: canceladoPorPaciente
+      ? `Cancelaste tu turno del ${fecha} ${hora} h`
+      : `Tu turno del ${fecha} ${hora} h fue cancelado`,
+    replyTo: medico?.email,
+    text: texto([
+      canceladoPorPaciente
+        ? `Hola ${unaLinea(paciente?.nombre)}, confirmamos que cancelaste tu turno.`
+        : `Hola ${unaLinea(paciente?.nombre)}, ${profesional} canceló tu turno.`,
+      '',
+      `Profesional: ${profesional}`,
+      `Fecha: ${fecha}`,
+      `Horario: ${rangoHorario(hora, horaFin)}`,
+      '',
+      canceladoPorPaciente
+        ? 'Si fue un error, podés volver a reservar desde Agisad.'
+        : 'Podés reservar otro horario desde Agisad o responder este mail para consultarle al profesional.',
+      `${env.FRONTEND_URL}/paciente/panel`,
+      '',
+      '— Agisad',
+    ]),
+  })
+}
+
+async function sendTurnoRecordatorioEmail({ to, medico, paciente, fecha, hora, horaFin, clinica }) {
+  const profesional = nombreProfesional(medico)
+  await enviarMail({
+    categoria: 'turno',
+    to,
+    subject: `Recordatorio: mañana ${hora} h con ${profesional}`,
+    replyTo: medico?.email,
+    text: texto([
+      `Hola ${unaLinea(paciente?.nombre)}, te recordamos tu turno de mañana.`,
+      '',
+      `Profesional: ${profesional}`,
+      `Fecha: ${fecha}`,
+      `Horario: ${rangoHorario(hora, horaFin)}`,
+      ...lineasLugar(clinica),
+      '',
+      'Si no vas a poder asistir, cancelalo para liberar el horario:',
+      linkCancelar(medico?.id_medico),
+      '',
+      '— Agisad',
+    ]),
   })
 }
 
@@ -325,4 +509,9 @@ module.exports = {
   sendVerificacionEmailCodigo,
   sendTurnoNuevoEmail,
   sendTurnoCanceladoEmail,
+  sendTurnoConfirmadoPacienteEmail,
+  sendTurnoCanceladoPacienteEmail,
+  sendTurnoRecordatorioEmail,
+  // Para tests
+  _internals: { asunto, remitente, nombreProfesional, emailValido },
 }

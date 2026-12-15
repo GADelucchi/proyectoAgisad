@@ -8,6 +8,7 @@ import { gerentesApi } from '../../src/services/gerentes.api'
 import { medicosApi } from '../../src/services/medicos.api'
 import { pacientesApi } from '../../src/services/pacientes.api'
 import { turnosApi } from '../../src/services/turnos.api'
+import { reportesApi } from '../../src/services/reportes.api'
 
 const BASE = 'http://api.test/api'
 
@@ -151,6 +152,9 @@ const ENDPOINTS = [
   ['gerentesApi.getInvitacionPorToken', () => gerentesApi.getInvitacionPorToken('tok'), 'GET', '/gerentes/invitaciones/tok'],
   ['gerentesApi.aceptarInvitacion', () => gerentesApi.aceptarInvitacion('tok'), 'POST', '/gerentes/invitaciones/tok/aceptar'],
   ['gerentesApi.registrarViaInvitacion', () => gerentesApi.registrarViaInvitacion('tok', { nombre: 'Juan' }), 'POST', '/gerentes/invitaciones/tok/registrar', { nombre: 'Juan' }],
+  ['reportesApi.medico sin filtros', () => reportesApi.medico(), 'GET', '/reportes/medico'],
+  ['reportesApi.medico con período', () => reportesApi.medico({ desde: '2026-12-01', hasta: '2026-12-31' }), 'GET', '/reportes/medico?desde=2026-12-01&hasta=2026-12-31'],
+  ['reportesApi.gerente omite filtros vacíos', () => reportesApi.gerente({ desde: '2026-12-01', hasta: '2026-12-31', id_clinica: '', id_medico: 3 }), 'GET', '/reportes/gerente?desde=2026-12-01&hasta=2026-12-31&id_medico=3'],
 
   ['medicosApi.listClinicasByMedico', () => medicosApi.listClinicasByMedico(3), 'GET', '/medicos/3/clinicas'],
   ['medicosApi.getDisponibilidad', () => medicosApi.getDisponibilidad({ idMedico: 3, idClinica: 8, fecha: '2026-10-19', duracionMinutos: 45 }), 'GET', '/medicos/3/disponibilidad?id_clinica=8&fecha=2026-10-19&duracion_minutos=45'],

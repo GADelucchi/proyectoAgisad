@@ -67,12 +67,16 @@ Agisad es una plataforma web para médicos, asistentes y pacientes que centraliz
 
 ## Planes de suscripción
 
-| Plan | Incluye |
-|------|---------|
-| **Básico** | Solicitud de receta (estándar 7 días / urgente 24 h) y envío al mail del médico |
-| **Intermedio** | Básico + autogestión de turnos, recordatorios por email, hasta 4 consultorios, hasta 1 asistente |
-| **Profesional** | Intermedio + reportes y métricas, auditoría avanzada, centro de notificaciones configurable, soporte prioritario, hasta 3 asistentes |
-| **Empresarial** | Profesional + multi-médico, multi-asistentes sin límite fijo, permisos por sede, integraciones y API, pasarela de pago configurable |
+Los límites viven en `membresia_planes` (migración 028) y el backend los hace cumplir. Los códigos internos no cambiaron.
+
+| Plan (código) | Turnos online / mes | Consultorios propios | Recordatorio al paciente | Asistentes |
+|---|---|---|---|---|
+| **Agenda Inicial** (`inicial`) | 100 | 1 | No | — |
+| **Agenda** (`medio`) | 350 | 2 | Sí | — |
+| **Agenda + Equipo** (`profesional`) | Sin límite | 5 | Sí | 2 |
+| **Clínica** (`empresarial`, gerentes) | Sin límite | Sin límite | Sí | 5 |
+
+Todos incluyen solicitudes de receta y mensajes de pacientes. "Turnos online" cuenta solo los que reserva el paciente (`turnos.origen = 'paciente'`), no cancelados, dentro del mes calendario del turno; los que carga el profesional o su asistente desde la agenda no cuentan. Consultorios propios: los que el médico creó (no los alquilados ni los de la clínica de un gerente). Asistentes: los no bloqueados con usuario activo. Un médico cubierto por un gerente usa el plan del gerente.
 
 Al registrarse solo se pueden elegir los planes públicos de cada rol (`PLANES_REGISTRABLES` en `membresias.service.js`): médico → Inicial, Medio, Profesional o Empresarial; gerente → Empresarial; propietario → Espacios. Los registros no crean planes: un código desconocido (o uno interno, como `legacy`) responde 400. Los gerentes se registran desde `/registro/profesional` eligiendo Empresarial.
 
@@ -134,8 +138,7 @@ El frontend requiere `VITE_API_BASE` apuntando a la API (`http://localhost:4000/
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | Rate limit global | `900000` / `600` |
 | `LOGIN_RATE_LIMIT_WINDOW_MS` / `LOGIN_RATE_LIMIT_MAX` | Rate limit de login fallido | `600000` / `10` |
 | `RESEND_API_KEY` | API key de Resend (empieza con `re_`) | requerida fuera de `development` |
-| `MAIL_FROM` | Remitente por defecto | requerida fuera de `development` |
-| `MAIL_FROM_RECETAS` / `MAIL_FROM_TURNOS` | Remitentes de recetas/mensajes y de turnos/consultorios | `MAIL_FROM` |
+| `MAIL_FROM` | Remitente de todos los mails (ej. `no-responder@agisad.ar`; el dominio tiene que estar verificado en Resend). El asunto lleva el tipo: `[Turno]`, `[Receta]`, `[Mensaje]` o `[Notificación]` | requerida fuera de `development` |
 | `APP_TIMEZONE`, `APP_LOCALE` | Zona horaria y locale | requeridas |
 
 > `TRUST_PROXY` debe estar activo detrás de un proxy (Render, Nginx). Sin eso todas las requests comparten la misma IP y el rate limit se agota de forma global.
@@ -207,6 +210,12 @@ Todas las rutas cuelgan de `/api`. Entre paréntesis, los roles permitidos; "JWT
 - Dueño (propietario o médico): `GET /mios` · `GET /solicitudes/recibidas` · `PATCH /solicitudes/:id_solicitud/aprobar|rechazar` · `/:id_clinica/disponibilidad` (GET, PUT) · `GET /:id_clinica/medicos` · `DELETE /:id_clinica/medicos/:id_medico` · `GET /:id_clinica/reporte-uso?desde=&hasta=`
 - Propietario: `POST /`
 - Médico: `PATCH /:id_clinica/publicar` · `/adicional` (GET, POST, DELETE) · `GET /solicitudes/mias` · `POST /:id_clinica/solicitudes`
+
+**Reportes y estadísticas** (`/api/reportes`)
+
+- `GET /medico?desde=&hasta=` (médico) — sus turnos en todos sus consultorios, recetas, mensajes y uso del tope de turnos online del mes
+- `GET /gerente?desde=&hasta=&id_clinica=&id_medico=` (gerente) — los turnos de sus clínicas activas, con desglose por profesional; una clínica ajena da 404
+- Sin fechas: el mes en curso completo. Máximo un año. Cada respuesta trae totales por estado (atendidos, ausentes, pasados sin marcar, próximos, cancelados por paciente o consultorio), tasas de asistencia y cancelación, online vs. agenda, horas, pacientes únicos y nuevos, la comparación con el período anterior de igual largo, la serie por día, semana o mes según el largo, y desgloses por día de la semana, horario, tipo de turno y consultorio. El panel lo exporta a CSV.
 
 **Admin** (`/api/admin`, solo admin)
 

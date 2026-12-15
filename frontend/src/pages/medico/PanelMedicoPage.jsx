@@ -7,6 +7,7 @@ import ConfiguracionTab from './tabs/ConfiguracionTab'
 import PacientesTab    from './tabs/PacientesTab'
 import HistorialTab    from './tabs/HistorialTab'
 import RecetasTab      from './tabs/RecetasTab'
+import ReporteEstadisticas from '../../components/reportes/ReporteEstadisticas'
 import './PanelMedicoPage.css'
 
 const TABS = [
@@ -15,6 +16,7 @@ const TABS = [
   { id: 'configuracion',  label: 'Configuración' },
   { id: 'pacientes',      label: 'Pacientes' },
   { id: 'historial',      label: 'Historial' },
+  { id: 'reportes',       label: 'Reportes' },
 ]
 
 export default function PanelMedicoPage() {
@@ -100,6 +102,7 @@ export default function PanelMedicoPage() {
         {tab === 'configuracion' && <ConfiguracionTab permiteTurnos={permiteTurnos} onConfigChange={cargarTiposTurno} />}
         {tab === 'pacientes'     && <PacientesTab />}
         {tab === 'historial'     && permiteTurnos && <HistorialTab />}
+        {tab === 'reportes'      && <ReporteEstadisticas modo="medico" />}
       </div>
     </div>
   )

@@ -76,14 +76,14 @@ async function verificarCodigo({ email, codigo }) {
     throw new HttpError(400, 'Email y código son obligatorios')
   }
 
+  // Mismo error genérico para todo lo que no sea un código pendiente válido:
+  // no revela si la cuenta existe, si está dada de baja o ya verificada.
+  //
+  // Antes, con el email ya verificado se devolvía una sesión SIN mirar el
+  // código: sabiendo el email de alguien se podía entrar a su cuenta.
   const user = await findUserByEmail(email)
-  if (!user) {
+  if (!user || !Number(user.activo) || Number(user.email_verificado)) {
     throw new HttpError(400, 'El código es inválido o expiró')
-  }
-
-  if (user.email_verificado) {
-    const fresh = await findUserById(user.id_usuario)
-    return issueSession(fresh)
   }
 
   const vigente = await findVigente(user.id_usuario)

@@ -285,8 +285,11 @@ export default function WizardTurnoPage() {
     const monthDays = getMonthMatrix(calendarMonth)
     const canGoPrevMonth = calendarMonth.getFullYear() > today.getFullYear() ||
       (calendarMonth.getFullYear() === today.getFullYear() && calendarMonth.getMonth() > today.getMonth())
-    const availableSlots = slots.filter((slot) => Boolean(slot.libre))
-    const selectedDayBlocked = slots.some((slot) => Boolean(slot.bloqueado)) && availableSlots.length === 0
+    // Los horarios de hoy que ya pasaron no se muestran: el backend los marca
+    // con `pasado` y tampoco deja reservarlos.
+    const slotsVisibles = slots.filter((slot) => !slot.pasado)
+    const availableSlots = slotsVisibles.filter((slot) => Boolean(slot.libre))
+    const selectedDayBlocked = slotsVisibles.some((slot) => Boolean(slot.bloqueado)) && availableSlots.length === 0
 
     return (
       <div>
@@ -366,7 +369,7 @@ export default function WizardTurnoPage() {
               <>
                 <p className="wizard-horarios-fecha">{formatDateDdMmYyyy(sel.fecha)}</p>
                 <div className="wizard-horarios">
-                    {slots.map((slot) => {
+                    {slotsVisibles.map((slot) => {
                       const isBlocked = Boolean(slot.bloqueado)
                       // El turno elegido no termina antes de que cierre la agenda del médico.
                       const excede = Boolean(slot.excede_horario) && !isBlocked

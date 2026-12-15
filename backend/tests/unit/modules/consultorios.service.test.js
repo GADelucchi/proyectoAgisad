@@ -10,6 +10,19 @@ const mailer = require('../../../src/utils/mailer')
 const HttpError = require('../../../src/utils/httpError')
 const service = require('../../../src/modules/consultorios/consultorios.service')
 
+// Las fechas de estos tests son fijas (octubre de 2026): el reloj se clava
+// antes, para que ningún horario cuente como pasado salvo donde se pide.
+const RELOJ_TESTS = new Date('2026-10-01T08:00:00')
+beforeAll(() => {
+  jest.useFakeTimers({
+    now: RELOJ_TESTS,
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  })
+})
+afterAll(() => {
+  jest.useRealTimers()
+})
+
 const medico = { requesterIdUsuario: 60, requesterRol: 'medico' }
 const propietario = { requesterIdUsuario: 70, requesterRol: 'propietario' }
 const LUNES = '2026-10-19'
@@ -234,10 +247,10 @@ describe('getDisponibilidadCompartida', () => {
     const { slots } = await service.getDisponibilidadCompartida({ idClinica: '11', fecha: LUNES })
 
     expect(slots).toEqual([
-      { hora: '09:00:00', id_disponibilidad: 2, bloqueado: false, excede_horario: false, libre: true },
-      { hora: '09:30:00', id_disponibilidad: 2, bloqueado: false, excede_horario: false, libre: false },
-      { hora: '10:00:00', id_disponibilidad: 2, bloqueado: true, excede_horario: false, libre: false },
-      { hora: '17:00:00', id_disponibilidad: null, bloqueado: false, excede_horario: false, libre: true },
+      { hora: '09:00:00', id_disponibilidad: 2, bloqueado: false, excede_horario: false, libre: true, pasado: false },
+      { hora: '09:30:00', id_disponibilidad: 2, bloqueado: false, excede_horario: false, libre: false, pasado: false },
+      { hora: '10:00:00', id_disponibilidad: 2, bloqueado: true, excede_horario: false, libre: false, pasado: false },
+      { hora: '17:00:00', id_disponibilidad: null, bloqueado: false, excede_horario: false, libre: true, pasado: false },
     ])
     expect(turnosRepo.findTurnosTomadosPorClinica).toHaveBeenCalledWith({ idClinica: 11, fecha: LUNES })
   })

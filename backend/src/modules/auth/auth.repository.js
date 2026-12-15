@@ -1,4 +1,5 @@
 const { query } = require('../../db/query')
+const { vigenteCaseSql } = require('../membresias/vigencia.sql')
 
 async function findUserByEmail(email) {
   const rows = await query(
@@ -18,17 +19,15 @@ async function findUserByEmail(email) {
       COALESCE(mp_fallback.codigo, mp.codigo, ms.plan) AS plan_codigo,
        ms.estado AS membresia_estado,
        ms.pagado_hasta AS membresia_pagado_hasta,
-       CASE
-         WHEN ms.id_membresia IS NULL THEN 0
-         WHEN ms.estado = 'activa' AND ms.es_trial = 1 AND (ms.fecha_fin_trial IS NULL OR ms.fecha_fin_trial >= CURDATE()) THEN 1
-         WHEN ms.estado = 'activa' AND ms.es_trial = 0 AND (ms.pagado_hasta IS NULL OR ms.pagado_hasta >= CURDATE()) THEN 1
-         ELSE 0
-       END AS membresia_activa_vigente,
+       ${vigenteCaseSql('ms')} AS membresia_activa_vigente,
       COALESCE(mp_fallback.nombre, mp.nombre, ms.plan) AS plan_nombre,
       COALESCE(mp_fallback.permite_turnos, mp.permite_turnos, 1) AS permite_turnos,
       COALESCE(mp_fallback.permite_asistentes, mp.permite_asistentes, 1) AS permite_asistentes,
       COALESCE(mp_fallback.limite_asistentes, mp.limite_asistentes) AS limite_asistentes,
       COALESCE(mp_fallback.permite_publicar_consultorio, mp.permite_publicar_consultorio, 0) AS permite_publicar_consultorio,
+      COALESCE(mp_fallback.limite_turnos_mes, mp.limite_turnos_mes) AS limite_turnos_mes,
+      COALESCE(mp_fallback.limite_consultorios, mp.limite_consultorios) AS limite_consultorios,
+      COALESCE(mp_fallback.permite_recordatorios, mp.permite_recordatorios, 0) AS permite_recordatorios,
        COALESCE(
          CONCAT(p.nombre, ' ', p.apellido),
          CONCAT(m.nombre, ' ', m.apellido),
@@ -82,17 +81,15 @@ async function findUserById(idUsuario) {
       COALESCE(mp_fallback.codigo, mp.codigo, ms.plan) AS plan_codigo,
        ms.estado AS membresia_estado,
        ms.pagado_hasta AS membresia_pagado_hasta,
-       CASE
-         WHEN ms.id_membresia IS NULL THEN 0
-         WHEN ms.estado = 'activa' AND ms.es_trial = 1 AND (ms.fecha_fin_trial IS NULL OR ms.fecha_fin_trial >= CURDATE()) THEN 1
-         WHEN ms.estado = 'activa' AND ms.es_trial = 0 AND (ms.pagado_hasta IS NULL OR ms.pagado_hasta >= CURDATE()) THEN 1
-         ELSE 0
-       END AS membresia_activa_vigente,
+       ${vigenteCaseSql('ms')} AS membresia_activa_vigente,
       COALESCE(mp_fallback.nombre, mp.nombre, ms.plan) AS plan_nombre,
       COALESCE(mp_fallback.permite_turnos, mp.permite_turnos, 1) AS permite_turnos,
       COALESCE(mp_fallback.permite_asistentes, mp.permite_asistentes, 1) AS permite_asistentes,
       COALESCE(mp_fallback.limite_asistentes, mp.limite_asistentes) AS limite_asistentes,
       COALESCE(mp_fallback.permite_publicar_consultorio, mp.permite_publicar_consultorio, 0) AS permite_publicar_consultorio,
+      COALESCE(mp_fallback.limite_turnos_mes, mp.limite_turnos_mes) AS limite_turnos_mes,
+      COALESCE(mp_fallback.limite_consultorios, mp.limite_consultorios) AS limite_consultorios,
+      COALESCE(mp_fallback.permite_recordatorios, mp.permite_recordatorios, 0) AS permite_recordatorios,
        COALESCE(
          CONCAT(p.nombre, ' ', p.apellido),
          CONCAT(m.nombre, ' ', m.apellido),

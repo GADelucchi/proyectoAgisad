@@ -225,3 +225,87 @@ describe('getMyAccess', () => {
     })
   })
 })
+
+describe('límite de asistentes del plan', () => {
+  const input = { email: 'asis@x.com', password: 'clave1234', nombre: 'Lu', apellido: 'Díaz' }
+
+  beforeEach(() => {
+    membresias.assertUserFeatureByUserId.mockResolvedValue({ limite_asistentes: 2, permite_asistentes: 1 })
+    membresias.assertMedicoFeatureByMedicoId.mockResolvedValue({ limite_asistentes: 2, permite_asistentes: 1 })
+  })
+
+  it('el médico con Agenda + Equipo puede tener hasta 2 activos', async () => {
+    repo.countAsistentesActivosByMedico.mockResolvedValue(1)
+    await expect(service.createAsistente(input, { idUsuario: 60, rol: 'medico' })).resolves.toBeDefined()
+    expect(repo.countAsistentesActivosByMedico).toHaveBeenCalledWith(3)
+  })
+
+  it('con el cupo lleno no crea el tercero (403) ni abre la transacción', async () => {
+    repo.countAsistentesActivosByMedico.mockResolvedValue(2)
+    await expect(service.createAsistente(input, { idUsuario: 60, rol: 'medico' })).rejects.toMatchObject({
+      status: 403,
+      details: { code: 'LIMITE_ASISTENTES' },
+      message: expect.stringContaining('hasta 2 asistentes activos'),
+    })
+    expect(pool.getConnection).not.toHaveBeenCalled()
+  })
+
+  it('el gerente con Clínica cuenta los asistentes de todas sus clínicas (hasta 5)', async () => {
+    membresias.assertUserFeatureByUserId.mockResolvedValue({ limite_asistentes: 5, permite_asistentes: 1 })
+    repo.countAsistentesActivosByGerente.mockResolvedValue(5)
+    await expect(service.createAsistente(input, { idUsuario: 70, rol: 'gerente' })).rejects.toMatchObject({
+      status: 403,
+      message: expect.stringContaining('hasta 5 asistentes activos'),
+    })
+    expect(repo.countAsistentesActivosByGerente).toHaveBeenCalledWith(2)
+
+    repo.countAsistentesActivosByGerente.mockResolvedValue(4)
+    await expect(service.createAsistente(input, { idUsuario: 70, rol: 'gerente' })).resolves.toBeDefined()
+  })
+
+  it('el admin no tiene límite', async () => {
+    repo.countAsistentesActivosByMedico.mockResolvedValue(99)
+    await expect(service.createAsistente({ ...input, id_medico: 3 }, { idUsuario: 1, rol: 'admin' })).resolves.toBeDefined()
+    expect(repo.countAsistentesActivosByMedico).not.toHaveBeenCalled()
+  })
+
+  it('sin límite en el plan no cuenta', async () => {
+    membresias.assertUserFeatureByUserId.mockResolvedValue({ limite_asistentes: null, permite_asistentes: 1 })
+    await service.createAsistente(input, { idUsuario: 60, rol: 'medico' })
+    expect(repo.countAsistentesActivosByMedico).not.toHaveBeenCalled()
+  })
+
+  describe('desbloquear vuelve a ocupar un lugar', () => {
+    beforeEach(() => {
+      query.mockResolvedValue([{ bloqueado: 0 }])
+      repo.findPermisosAsistenteMedico.mockResolvedValue({ bloqueado: 1 })
+    })
+
+    it('con el cupo lleno no deja desbloquear', async () => {
+      repo.countAsistentesActivosByMedico.mockResolvedValue(2)
+      await expect(service.patchPermisos({ idAsistente: 9, permisos: { bloqueado: false }, ...medico })).rejects.toMatchObject({
+        status: 403,
+        details: { code: 'LIMITE_ASISTENTES' },
+      })
+      expect(repo.upsertPermisos).not.toHaveBeenCalled()
+    })
+
+    it('un PATCH sin "bloqueado" también desbloquea, así que también se controla', async () => {
+      repo.countAsistentesActivosByMedico.mockResolvedValue(2)
+      await expect(service.patchPermisos({ idAsistente: 9, permisos: { agenda: true }, ...medico })).rejects.toMatchObject({ status: 403 })
+    })
+
+    it('mantenerlo bloqueado o bloquear no cuenta', async () => {
+      repo.countAsistentesActivosByMedico.mockResolvedValue(2)
+      await service.patchPermisos({ idAsistente: 9, permisos: { bloqueado: true, agenda: true }, ...medico })
+      expect(repo.upsertPermisos).toHaveBeenCalled()
+      expect(repo.countAsistentesActivosByMedico).not.toHaveBeenCalled()
+    })
+
+    it('con lugar libre desbloquea', async () => {
+      repo.countAsistentesActivosByMedico.mockResolvedValue(1)
+      await expect(service.patchPermisos({ idAsistente: 9, permisos: { bloqueado: false }, ...medico })).resolves.toBeDefined()
+      expect(repo.upsertPermisos).toHaveBeenCalled()
+    })
+  })
+})

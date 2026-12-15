@@ -1,11 +1,16 @@
 const HttpError = require('../../utils/httpError')
 const turnosRepo = require('./turnos.repository')
 const medicosRepo = require('../medicos/medicos.repository')
-const { assertMembershipNotExpiredByMedicoId } = require('../membresias/membresias.service')
+const { assertMembershipNotExpiredByMedicoId, limiteDelPlan } = require('../membresias/membresias.service')
 const acceso = require('../acceso/acceso.service')
 const medicosService = require('../medicos/medicos.service')
 const { validateTextField, validateDate } = require('../../utils/validators')
-const { sendTurnoNuevoEmail, sendTurnoCanceladoEmail } = require('../../utils/mailer')
+const {
+  sendTurnoNuevoEmail,
+  sendTurnoCanceladoEmail,
+  sendTurnoConfirmadoPacienteEmail,
+  sendTurnoCanceladoPacienteEmail,
+} = require('../../utils/mailer')
 
 const ESTADOS_VALIDOS = new Set([
   'pendiente',
@@ -19,24 +24,139 @@ const ESTADOS_VALIDOS = new Set([
 
 const ESTADOS_CANCELADOS = new Set(['cancelado_paciente', 'cancelado_clinica'])
 
-async function notificarCancelacion(idTurno, canceladoPor) {
+function datosMail(resumen) {
+  return {
+    paciente: {
+      nombre: resumen?.paciente_nombre,
+      apellido: resumen?.paciente_apellido,
+      email: resumen?.paciente_email,
+    },
+    fecha: resumen?.fecha,
+    hora: resumen?.hora,
+    horaFin: resumen?.hora_fin,
+    clinica: resumen
+      ? {
+        nombre: resumen.clinica_nombre,
+        direccion: resumen.clinica_direccion,
+        link: resumen.clinica_link,
+        ciudad: resumen.clinica_ciudad,
+      }
+      : null,
+  }
+}
+
+function pacienteRecibeMails(resumen) {
+  return Boolean(resumen?.paciente_email) && Number(resumen?.paciente_activo ?? 1) === 1
+}
+
+/**
+ * Avisa la cancelación a las dos puntas: al profesional (si tiene activado el
+ * aviso) y al paciente (siempre: si cancela él, es la confirmación; si cancela
+ * la clínica, se entera sin tener que entrar a la app).
+ * Un mail que falla no corta la cancelación.
+ */
+async function notificarCancelacion(idTurno, { canceladoPorPaciente }) {
+  let resumen
+  let medicoInfo
   try {
-    const resumen = await turnosRepo.findTurnoResumenById(idTurno)
+    resumen = await turnosRepo.findTurnoResumenById(idTurno)
     if (!resumen) return
-
-    const medicoInfo = await turnosRepo.findMedicoNotifInfoById(Number(resumen.id_medico))
-    if (!medicoInfo?.email || !medicoInfo.notif_cancelacion) return
-
-    await sendTurnoCanceladoEmail({
-      to: medicoInfo.email,
-      medico: medicoInfo,
-      paciente: { nombre: resumen.paciente_nombre, apellido: resumen.paciente_apellido },
-      fecha: resumen.fecha,
-      hora: resumen.hora,
-      canceladoPor,
-    })
+    medicoInfo = await turnosRepo.findMedicoNotifInfoById(Number(resumen.id_medico))
   } catch (err) {
-    console.error('[turnos] no se pudo enviar el mail de cancelacion:', err.message)
+    console.error('[turnos] no se pudieron leer los datos para avisar la cancelación:', err.message)
+    return
+  }
+
+  const datos = datosMail(resumen)
+
+  if (medicoInfo?.email && Number(medicoInfo.notif_cancelacion)) {
+    try {
+      await sendTurnoCanceladoEmail({
+        to: medicoInfo.email,
+        medico: medicoInfo,
+        ...datos,
+        canceladoPor: canceladoPorPaciente ? 'el paciente' : 'la clínica',
+      })
+    } catch (err) {
+      console.error('[turnos] no se pudo enviar el mail de cancelación al profesional:', err.message)
+    }
+  }
+
+  if (pacienteRecibeMails(resumen)) {
+    try {
+      await sendTurnoCanceladoPacienteEmail({
+        to: resumen.paciente_email,
+        medico: medicoInfo,
+        ...datos,
+        canceladoPorPaciente,
+      })
+    } catch (err) {
+      console.error('[turnos] no se pudo enviar el mail de cancelación al paciente:', err.message)
+    }
+  }
+}
+
+/**
+ * Avisos de un turno nuevo. Al profesional, si tiene activado el aviso general
+ * o el del tipo de turno (antes el del tipo pisaba al general: con el general
+ * prendido y el tipo apagado no llegaba nada). Al paciente, siempre: es su
+ * comprobante, con dónde es y cómo cancelar.
+ */
+async function notificarTurnoNuevo(idTurno, { idMedico, tipoTurnoInfo }) {
+  let resumen
+  let medicoInfo
+  try {
+    resumen = await turnosRepo.findTurnoResumenById(idTurno)
+    medicoInfo = await turnosRepo.findMedicoNotifInfoById(idMedico)
+  } catch (err) {
+    console.error('[turnos] no se pudieron leer los datos para avisar el turno nuevo:', err.message)
+    return
+  }
+  if (!resumen) return
+
+  const datos = datosMail(resumen)
+  const tipoNombre = tipoTurnoInfo?.nombre || resumen.tipo_turno_nombre || null
+  const debeNotificarMedico = Boolean(Number(medicoInfo?.notif_turno_nuevo)) ||
+    Boolean(Number(tipoTurnoInfo?.notificar_nuevo))
+
+  if (medicoInfo?.email && debeNotificarMedico) {
+    try {
+      await sendTurnoNuevoEmail({ to: medicoInfo.email, medico: medicoInfo, ...datos, tipoNombre })
+    } catch (err) {
+      console.error('[turnos] no se pudo enviar el mail de turno nuevo al profesional:', err.message)
+    }
+  }
+
+  if (pacienteRecibeMails(resumen)) {
+    try {
+      await sendTurnoConfirmadoPacienteEmail({
+        to: resumen.paciente_email,
+        medico: medicoInfo,
+        ...datos,
+        tipoNombre,
+      })
+    } catch (err) {
+      console.error('[turnos] no se pudo enviar el comprobante del turno al paciente:', err.message)
+    }
+  }
+}
+
+/**
+ * Corta la reserva online si el profesional ya usó los turnos del mes de su
+ * plan. Solo aplica cuando reserva el paciente: el profesional y su asistente
+ * pueden seguir cargando turnos desde la agenda.
+ */
+async function assertCupoTurnosDelMes({ membership, idMedico, fecha }) {
+  const limite = limiteDelPlan(membership, 'limite_turnos_mes')
+  if (limite === null) return
+
+  const usados = await turnosRepo.countTurnosPacienteDelMes({ idMedico, fecha })
+  if (usados >= limite) {
+    throw new HttpError(
+      403,
+      'El profesional no tiene más turnos online disponibles este mes. Probá con otra fecha o contactalo directamente.',
+      { code: 'LIMITE_TURNOS_MES' }
+    )
   }
 }
 
@@ -85,7 +205,8 @@ async function crearTurno(input, authUser) {
   }
 
   // Validar que el médico tenga membresía activa
-  await assertMembershipNotExpiredByMedicoId(idMedico, 'No es posible agendar turnos')
+  const membership = await assertMembershipNotExpiredByMedicoId(idMedico, 'No es posible agendar turnos')
+  const esPaciente = authUser?.rol === 'paciente'
 
   if (!(await acceso.medicoAtiendeEnClinica({ idMedico, idClinica: Number(input.id_clinica) }))) {
     throw new HttpError(400, 'El consultorio indicado no corresponde al médico')
@@ -127,7 +248,14 @@ async function crearTurno(input, authUser) {
     fecha: input.fecha,
     hora: input.hora,
     duracionMinutos: Number(input.duracion_minutos) || Number(tipoTurnoInfo?.duracion_minutos) || null,
+    // El paciente no puede reservar un horario que ya pasó. El profesional sí
+    // puede cargarlo (ej. registrar una consulta que se atendió sin turno).
+    permitirPasado: !esPaciente,
   })
+
+  if (esPaciente) {
+    await assertCupoTurnosDelMes({ membership, idMedico, fecha: input.fecha })
+  }
 
   try {
     const idTurno = await turnosRepo.insertTurno({
@@ -141,28 +269,10 @@ async function crearTurno(input, authUser) {
       motivoConsulta: validatedMotivo,
       duracionMinutos,
       modificadoPor: authUser?.idUsuario || null,
+      origen: esPaciente ? 'paciente' : 'agenda',
     })
 
-    try {
-      const medicoInfo = await turnosRepo.findMedicoNotifInfoById(idMedico)
-      const debeNotificar = tipoTurnoInfo
-        ? Boolean(tipoTurnoInfo.notificar_nuevo)
-        : Boolean(medicoInfo?.notif_turno_nuevo)
-
-      if (medicoInfo?.email && debeNotificar) {
-        const resumen = await turnosRepo.findTurnoResumenById(idTurno)
-        await sendTurnoNuevoEmail({
-          to: medicoInfo.email,
-          medico: medicoInfo,
-          paciente: { nombre: resumen?.paciente_nombre, apellido: resumen?.paciente_apellido },
-          fecha: resumen?.fecha,
-          hora: resumen?.hora,
-          tipoNombre: tipoTurnoInfo?.nombre || null,
-        })
-      }
-    } catch (err) {
-      console.error('[turnos] no se pudo enviar el mail de turno nuevo:', err.message)
-    }
+    await notificarTurnoNuevo(idTurno, { idMedico, tipoTurnoInfo })
 
     return {
       id_turno: idTurno,
@@ -207,8 +317,10 @@ async function cambiarEstado(idTurno, estadoNuevo, authUser, motivo) {
     throw new HttpError(404, 'Turno no encontrado')
   }
 
-  if (ESTADOS_CANCELADOS.has(estadoNuevo)) {
-    await notificarCancelacion(Number(idTurno), 'la clínica')
+  if (ESTADOS_CANCELADOS.has(estadoNuevo) && !ESTADOS_CANCELADOS.has(turno.estado)) {
+    await notificarCancelacion(Number(idTurno), {
+      canceladoPorPaciente: estadoNuevo === 'cancelado_paciente',
+    })
   }
 
   return {
@@ -312,7 +424,10 @@ async function cancelarPorPaciente({ idTurno, motivo, requesterIdUsuario, reques
     throw new HttpError(404, 'Turno no encontrado')
   }
 
-  await notificarCancelacion(Number(idTurno), 'el paciente')
+  // Si ya estaba cancelado no se repiten los avisos.
+  if (!ESTADOS_CANCELADOS.has(turno.estado)) {
+    await notificarCancelacion(Number(idTurno), { canceladoPorPaciente: true })
+  }
 
   return {
     id_turno: updated.id_turno,

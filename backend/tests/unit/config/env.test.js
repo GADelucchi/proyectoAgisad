@@ -91,9 +91,10 @@ describe('config/env', () => {
     expect(env.LOGIN_RATE_LIMIT_MAX).toBe(10)
   })
 
-  it('MAIL_FROM_RECETAS y MAIL_FROM_TURNOS caen a MAIL_FROM', () => {
-    const env = loadEnv({ MAIL_FROM: 'a@x.com', MAIL_FROM_RECETAS: undefined, MAIL_FROM_TURNOS: 'turnos@x.com' })
-    expect(env.MAIL_FROM_RECETAS).toBe('a@x.com')
-    expect(env.MAIL_FROM_TURNOS).toBe('turnos@x.com')
+  it('hay un solo remitente: ya no existen MAIL_FROM_RECETAS ni MAIL_FROM_TURNOS', () => {
+    const env = loadEnv({ MAIL_FROM: 'a@x.com', MAIL_FROM_RECETAS: 'r@x.com', MAIL_FROM_TURNOS: 't@x.com' })
+    expect(env.MAIL_FROM).toBe('a@x.com')
+    expect(env).not.toHaveProperty('MAIL_FROM_RECETAS')
+    expect(env).not.toHaveProperty('MAIL_FROM_TURNOS')
   })
 })

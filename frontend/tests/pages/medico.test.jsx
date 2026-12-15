@@ -53,6 +53,9 @@ vi.mock('../../src/services/consultorios.api', () => ({
     solicitar: vi.fn(),
   },
 }))
+vi.mock('../../src/services/reportes.api', () => ({
+  reportesApi: { medico: vi.fn(), gerente: vi.fn() },
+}))
 vi.mock('../../src/services/auth.api', () => ({
   authApi: { me: vi.fn(), login: vi.fn(), registerAsistente: vi.fn() },
 }))
@@ -63,6 +66,7 @@ import { turnosApi } from '../../src/services/turnos.api'
 import { asistentesApi } from '../../src/services/asistentes.api'
 import { consultoriosApi } from '../../src/services/consultorios.api'
 import { authApi } from '../../src/services/auth.api'
+import { reportesApi } from '../../src/services/reportes.api'
 import { ApiError } from '../../src/services/apiClient'
 import AltaAsistenteForm from '../../src/components/forms/AltaAsistenteForm'
 import ConsultoriosPublicosPage from '../../src/pages/medico/ConsultoriosPublicosPage'
@@ -641,6 +645,14 @@ describe('AltaAsistenteForm', () => {
   })
 })
 
+const reporteVacio = {
+  periodo: { desde: '2026-12-01', hasta: '2026-12-31', dias: 31, agrupacion: 'dia' },
+  anterior: { desde: '2026-10-31', hasta: '2026-11-30', turnos: 0, atendidos: 0, ausentes: 0, cancelados: 0, online: 0 },
+  resumen: { total: 0, turnos: 0, atendidos: 0, ausentes: 0, sin_marcar: 0, proximos: 0, cancelados: 0, cancelados_paciente: 0, cancelados_clinica: 0, online: 0, agenda: 0, horas: 0, tasa_asistencia: null, tasa_cancelacion: null, porcentaje_online: null },
+  pacientes: { unicos: 0, nuevos: 0, recurrentes: 0 },
+  serie: [], por_dia_semana: [], por_hora: [], por_tipo: [], por_consultorio: [],
+}
+
 describe('PanelMedicoPage', () => {
   beforeEach(() => {
     medicosApi.listMyRecetasSolicitudes.mockResolvedValue([])
@@ -663,6 +675,18 @@ describe('PanelMedicoPage', () => {
     expect(screen.queryByRole('button', { name: 'Agenda' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Historial' })).not.toBeInTheDocument()
     expect(await screen.findByText('Base de pacientes')).toBeInTheDocument()
+  })
+
+  it('tiene la pestaña de reportes, también sin módulo de turnos', async () => {
+    reportesApi.medico.mockResolvedValue({
+      ...reporteVacio,
+      solicitudes: { recetas: { total: 2, urgentes: 0, pendientes: 2, resueltas: 0, rechazadas: 0 }, mensajes: { total: 0, respondidos: 0, pendientes: 0 } },
+      plan: null,
+    })
+    renderWithProviders(<PanelMedicoPage />, { usuario: { ...usuarios.medico, membresia: { permite_turnos: false } } })
+    await userEvent.click(screen.getByRole('button', { name: 'Reportes' }))
+    expect(await screen.findByText('Recetas pedidas')).toBeInTheDocument()
+    expect(reportesApi.medico).toHaveBeenCalled()
   })
 })
 

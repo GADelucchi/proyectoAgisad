@@ -16,6 +16,19 @@ const mailer = require('../../../src/utils/mailer')
 const HttpError = require('../../../src/utils/httpError')
 const service = require('../../../src/modules/turnos/turnos.service')
 
+// Las fechas de estos tests son fijas (octubre de 2026): el reloj se clava
+// antes, para que ningún horario cuente como pasado salvo donde se pide.
+const RELOJ_TESTS = new Date('2026-10-01T08:00:00')
+beforeAll(() => {
+  jest.useFakeTimers({
+    now: RELOJ_TESTS,
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  })
+})
+afterAll(() => {
+  jest.useRealTimers()
+})
+
 const paciente = { idUsuario: 50, rol: 'paciente' }
 const medico = { idUsuario: 60, rol: 'medico' }
 const asistente = { idUsuario: 61, rol: 'asistente' }
@@ -43,6 +56,8 @@ beforeEach(() => {
   })
   medicosRepo.findClinicaCompartida.mockResolvedValue({ compartido: 0 })
   membresias.assertMembershipNotExpiredByMedicoId.mockResolvedValue({})
+  membresias.limiteDelPlan.mockImplementation(jest.requireActual('../../../src/modules/membresias/membresias.service').limiteDelPlan)
+  turnosRepo.countTurnosPacienteDelMes.mockResolvedValue(0)
   mailer.sendTurnoNuevoEmail.mockResolvedValue()
   mailer.sendTurnoCanceladoEmail.mockResolvedValue()
   jest.spyOn(console, 'error').mockImplementation(() => {})
@@ -155,6 +170,57 @@ describe('crearTurno', () => {
       motivoConsulta: 'Dolor',
       duracionMinutos: 45,
       modificadoPor: 50,
+      origen: 'paciente',
+    })
+  })
+
+  it('marca el origen: online si reserva el paciente, agenda si lo carga el equipo', async () => {
+    await service.crearTurno({ ...baseInput, id_paciente: 12 }, medico)
+    expect(turnosRepo.insertTurno).toHaveBeenLastCalledWith(expect.objectContaining({ origen: 'agenda' }))
+    expect(medicosService.verificarHorarioDisponible).toHaveBeenLastCalledWith(expect.objectContaining({ permitirPasado: true }))
+
+    await service.crearTurno(baseInput, paciente)
+    expect(turnosRepo.insertTurno).toHaveBeenLastCalledWith(expect.objectContaining({ origen: 'paciente' }))
+  })
+
+  it('un paciente no puede reservar un horario que ya pasó', async () => {
+    medicosService.verificarHorarioDisponible.mockRejectedValue(new HttpError(409, 'Ese horario ya pasó. Elegí otro.', { code: 'HORARIO_PASADO' }))
+    await expect(service.crearTurno(baseInput, paciente)).rejects.toMatchObject({ status: 409, details: { code: 'HORARIO_PASADO' } })
+    expect(turnosRepo.insertTurno).not.toHaveBeenCalled()
+  })
+
+  describe('tope de turnos online del plan', () => {
+    beforeEach(() => {
+      membresias.assertMembershipNotExpiredByMedicoId.mockResolvedValue({ limite_turnos_mes: 100 })
+    })
+
+    it('deja reservar mientras haya cupo en el mes del turno', async () => {
+      turnosRepo.countTurnosPacienteDelMes.mockResolvedValue(99)
+      await expect(service.crearTurno(baseInput, paciente)).resolves.toMatchObject({ id_turno: 900 })
+      expect(turnosRepo.countTurnosPacienteDelMes).toHaveBeenCalledWith({ idMedico: 3, fecha: '2026-10-20' })
+    })
+
+    it('con el cupo lleno corta la reserva del paciente (403)', async () => {
+      turnosRepo.countTurnosPacienteDelMes.mockResolvedValue(100)
+      await expect(service.crearTurno(baseInput, paciente)).rejects.toMatchObject({
+        status: 403,
+        details: { code: 'LIMITE_TURNOS_MES' },
+      })
+      expect(turnosRepo.insertTurno).not.toHaveBeenCalled()
+    })
+
+    it('el profesional y su asistente siguen cargando turnos desde la agenda', async () => {
+      turnosRepo.countTurnosPacienteDelMes.mockResolvedValue(500)
+      await service.crearTurno({ ...baseInput, id_paciente: 12 }, medico)
+      await service.crearTurno({ ...baseInput, id_paciente: 12 }, asistente)
+      expect(turnosRepo.insertTurno).toHaveBeenCalledTimes(2)
+      expect(turnosRepo.countTurnosPacienteDelMes).not.toHaveBeenCalled()
+    })
+
+    it('sin límite en el plan no cuenta nada', async () => {
+      membresias.assertMembershipNotExpiredByMedicoId.mockResolvedValue({ limite_turnos_mes: null })
+      await service.crearTurno(baseInput, paciente)
+      expect(turnosRepo.countTurnosPacienteDelMes).not.toHaveBeenCalled()
     })
   })
 
@@ -172,6 +238,12 @@ describe('crearTurno', () => {
       expect(mailer.sendTurnoNuevoEmail).not.toHaveBeenCalled()
     })
 
+    it('con el aviso general prendido avisa aunque el tipo lo tenga apagado', async () => {
+      turnosRepo.findTipoTurnoById.mockResolvedValue({ id_tipo_turno: 5, nombre: 'Control', notificar_nuevo: 0 })
+      await service.crearTurno({ ...baseInput, id_tipo_turno: 5 }, paciente)
+      expect(mailer.sendTurnoNuevoEmail).toHaveBeenCalledWith(expect.objectContaining({ tipoNombre: 'Control' }))
+    })
+
     it('con tipo de turno manda la preferencia del tipo', async () => {
       turnosRepo.findMedicoNotifInfoById.mockResolvedValue({ email: 'doc@x.com', notif_turno_nuevo: 0 })
       turnosRepo.findTipoTurnoById.mockResolvedValue({ id_tipo_turno: 5, nombre: 'Primera vez', notificar_nuevo: 1 })
@@ -179,6 +251,36 @@ describe('crearTurno', () => {
       await service.crearTurno({ ...baseInput, id_tipo_turno: 5 }, paciente)
 
       expect(mailer.sendTurnoNuevoEmail).toHaveBeenCalledWith(expect.objectContaining({ tipoNombre: 'Primera vez' }))
+    })
+
+    it('al paciente le manda el comprobante con lugar y horario', async () => {
+      turnosRepo.findTurnoResumenById.mockResolvedValue({
+        id_medico: 3, paciente_nombre: 'Ana', paciente_apellido: 'Paz', paciente_email: 'ana@x.com', paciente_activo: 1,
+        fecha: '20/10/2026', hora: '10:00', hora_fin: '10:30',
+        clinica_nombre: 'Sala 1', clinica_direccion: 'Calle 1', clinica_link: null, clinica_ciudad: 'Rosario',
+      })
+      await service.crearTurno(baseInput, paciente)
+      expect(mailer.sendTurnoConfirmadoPacienteEmail).toHaveBeenCalledWith(expect.objectContaining({
+        to: 'ana@x.com',
+        horaFin: '10:30',
+        clinica: { nombre: 'Sala 1', direccion: 'Calle 1', link: null, ciudad: 'Rosario' },
+        medico: expect.objectContaining({ email: 'doc@x.com' }),
+      }))
+    })
+
+    it('al paciente le llega aunque el profesional apagó sus avisos', async () => {
+      turnosRepo.findMedicoNotifInfoById.mockResolvedValue({ email: 'doc@x.com', notif_turno_nuevo: 0 })
+      turnosRepo.findTurnoResumenById.mockResolvedValue({ id_medico: 3, paciente_email: 'ana@x.com', fecha: '20/10/2026', hora: '10:00' })
+      await service.crearTurno(baseInput, paciente)
+      expect(mailer.sendTurnoNuevoEmail).not.toHaveBeenCalled()
+      expect(mailer.sendTurnoConfirmadoPacienteEmail).toHaveBeenCalled()
+    })
+
+    it('un fallo del mail al paciente no rompe la reserva ni el aviso al profesional', async () => {
+      turnosRepo.findTurnoResumenById.mockResolvedValue({ id_medico: 3, paciente_email: 'ana@x.com', fecha: '20/10/2026', hora: '10:00' })
+      mailer.sendTurnoConfirmadoPacienteEmail.mockRejectedValueOnce(new Error('caído'))
+      await expect(service.crearTurno(baseInput, paciente)).resolves.toEqual({ id_turno: 900, estado: 'pendiente' })
+      expect(mailer.sendTurnoNuevoEmail).toHaveBeenCalled()
     })
 
     it('un fallo del mail no rompe la reserva', async () => {
@@ -197,7 +299,7 @@ describe('crearTurno', () => {
     it('verifica el horario con la duración pedida', async () => {
       await service.crearTurno({ ...baseInput, duracion_minutos: '120' }, paciente)
       expect(medicosService.verificarHorarioDisponible).toHaveBeenCalledWith({
-        idMedico: 3, idClinica: 8, fecha: '2026-10-20', hora: '10:00', duracionMinutos: 120,
+        idMedico: 3, idClinica: 8, fecha: '2026-10-20', hora: '10:00', duracionMinutos: 120, permitirPasado: false,
       })
     })
 
@@ -347,6 +449,28 @@ describe('cambiarEstado', () => {
     expect(mailer.sendTurnoCanceladoEmail).not.toHaveBeenCalled()
   })
 
+  it('al cancelar desde la clínica le avisa también al paciente', async () => {
+    turnosRepo.findTurnoResumenById.mockResolvedValue({ id_medico: 3, paciente_email: 'ana@x.com', paciente_activo: 1, fecha: '20/10/2026', hora: '10:00' })
+    await service.cambiarEstado(900, 'cancelado_clinica', medico)
+    expect(mailer.sendTurnoCanceladoPacienteEmail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'ana@x.com',
+      canceladoPorPaciente: false,
+    }))
+  })
+
+  it('no repite los avisos si el turno ya estaba cancelado', async () => {
+    turnosRepo.findTurnoById.mockResolvedValue({ id_turno: 900, id_paciente: 77, id_medico: 3, estado: 'cancelado_clinica' })
+    await service.cambiarEstado(900, 'cancelado_paciente', medico)
+    expect(mailer.sendTurnoCanceladoEmail).not.toHaveBeenCalled()
+    expect(mailer.sendTurnoCanceladoPacienteEmail).not.toHaveBeenCalled()
+  })
+
+  it('a un paciente dado de baja no le escribe', async () => {
+    turnosRepo.findTurnoResumenById.mockResolvedValue({ id_medico: 3, paciente_email: 'ana@x.com', paciente_activo: 0, fecha: '20/10/2026', hora: '10:00' })
+    await service.cambiarEstado(900, 'cancelado_clinica', medico)
+    expect(mailer.sendTurnoCanceladoPacienteEmail).not.toHaveBeenCalled()
+  })
+
   it('un fallo del mail de cancelación no rompe el cambio de estado', async () => {
     mailer.sendTurnoCanceladoEmail.mockRejectedValue(new Error('caído'))
     await expect(service.cambiarEstado(900, 'cancelado_clinica', medico)).resolves.toBeDefined()
@@ -477,6 +601,21 @@ describe('cancelarPorPaciente', () => {
       motivo: 'Cancelado por paciente',
     })
     expect(mailer.sendTurnoCanceladoEmail).toHaveBeenCalledWith(expect.objectContaining({ canceladoPor: 'el paciente' }))
+  })
+
+  it('al paciente le confirma la cancelación', async () => {
+    turnosRepo.findTurnoResumenById.mockResolvedValue({ id_medico: 3, paciente_email: 'ana@x.com', fecha: '20/10/2026', hora: '10:00' })
+    await service.cancelarPorPaciente(args)
+    expect(mailer.sendTurnoCanceladoPacienteEmail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'ana@x.com',
+      canceladoPorPaciente: true,
+    }))
+  })
+
+  it('cancelar dos veces no manda los mails dos veces', async () => {
+    turnosRepo.findTurnoById.mockResolvedValue({ id_turno: 900, id_paciente: 77, id_medico: 3, estado: 'cancelado_paciente' })
+    await service.cancelarPorPaciente(args)
+    expect(mailer.sendTurnoCanceladoEmail).not.toHaveBeenCalled()
   })
 
   it('usa el motivo del paciente si lo manda', async () => {

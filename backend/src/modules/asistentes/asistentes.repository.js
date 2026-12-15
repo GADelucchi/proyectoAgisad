@@ -170,7 +170,58 @@ async function findAsistenteAccessByUserId(idUsuario) {
   return rows[0] || null
 }
 
+/**
+ * Asistentes de un médico que ocupan lugar en su plan: vinculados, no
+ * bloqueados y con el usuario activo. Bloquear a uno libera su lugar (no hay
+ * forma de borrar un asistente).
+ */
+async function countAsistentesActivosByMedico(idMedico) {
+  const rows = await query(
+    `SELECT COUNT(*) AS total
+     FROM asistente_permisos ap
+     INNER JOIN asistentes a ON a.id_asistente = ap.id_asistente
+     INNER JOIN usuarios u ON u.id_usuario = a.id_usuario
+     WHERE ap.id_medico = :idMedico
+       AND ap.bloqueado = 0
+       AND u.activo = 1`,
+    { idMedico }
+  )
+  return Number(rows[0]?.total || 0)
+}
+
+/** Asistentes distintos, con usuario activo, en las clínicas activas del gerente. */
+async function countAsistentesActivosByGerente(idGerente) {
+  const rows = await query(
+    `SELECT COUNT(DISTINCT ac.id_asistente) AS total
+     FROM gerente_clinicas gc
+     INNER JOIN asistente_clinicas ac ON ac.id_clinica = gc.id_clinica AND ac.activo = 1
+     INNER JOIN asistentes a ON a.id_asistente = ac.id_asistente
+     INNER JOIN usuarios u ON u.id_usuario = a.id_usuario
+     WHERE gc.id_gerente = :idGerente
+       AND gc.activo = 1
+       AND u.activo = 1`,
+    { idGerente }
+  )
+  return Number(rows[0]?.total || 0)
+}
+
+/** Permisos actuales de un asistente con un médico, o null si no está vinculado. */
+async function findPermisosAsistenteMedico({ idAsistente, idMedico }) {
+  const rows = await query(
+    `SELECT agenda, pacientes, mensajes, recetas, configuracion, bloqueado
+     FROM asistente_permisos
+     WHERE id_asistente = :idAsistente
+       AND id_medico = :idMedico
+     LIMIT 1`,
+    { idAsistente, idMedico }
+  )
+  return rows[0] || null
+}
+
 module.exports = {
+  countAsistentesActivosByMedico,
+  countAsistentesActivosByGerente,
+  findPermisosAsistenteMedico,
   listAsistentesByMedico,
   findAsistenteById,
   upsertPermisos,

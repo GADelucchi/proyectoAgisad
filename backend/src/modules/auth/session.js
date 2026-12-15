@@ -13,6 +13,10 @@ function buildTokenPayload(user) {
   }
 }
 
+function limiteONull(value) {
+  return value === null || value === undefined ? null : Number(value)
+}
+
 function buildUserPayload(user) {
   const membresia_vencida = user.rol !== 'paciente' && user.id_membresia && !Number(user.membresia_activa_vigente)
 
@@ -31,11 +35,12 @@ function buildUserPayload(user) {
       membresia_vencida: membresia_vencida,
       permite_turnos: Boolean(user.permite_turnos),
       permite_asistentes: Boolean(user.permite_asistentes),
-      limite_asistentes:
-        user.limite_asistentes === null || user.limite_asistentes === undefined
-          ? null
-          : Number(user.limite_asistentes),
+      limite_asistentes: limiteONull(user.limite_asistentes),
       permite_publicar_consultorio: Boolean(user.permite_publicar_consultorio),
+      // null = sin límite
+      limite_turnos_mes: limiteONull(user.limite_turnos_mes),
+      limite_consultorios: limiteONull(user.limite_consultorios),
+      permite_recordatorios: Boolean(user.permite_recordatorios),
     },
   }
 }

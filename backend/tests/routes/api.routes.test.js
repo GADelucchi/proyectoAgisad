@@ -20,6 +20,7 @@ const SERVICES = {
   admin: '../../src/modules/admin/admin.service',
   gerentes: '../../src/modules/gerentes/gerentes.service',
   consultorios: '../../src/modules/consultorios/consultorios.service',
+  reportes: '../../src/modules/reportes/reportes.service',
 }
 jest.mock('../../src/modules/auth/auth.service')
 jest.mock('../../src/modules/password-reset/password-reset.service')
@@ -31,6 +32,7 @@ jest.mock('../../src/modules/asistentes/asistentes.service')
 jest.mock('../../src/modules/admin/admin.service')
 jest.mock('../../src/modules/gerentes/gerentes.service')
 jest.mock('../../src/modules/consultorios/consultorios.service')
+jest.mock('../../src/modules/reportes/reportes.service')
 
 const request = require('supertest')
 const HttpError = require('../../src/utils/httpError')
@@ -136,6 +138,10 @@ const ROUTES = [
   { method: 'get', path: '/api/gerentes/invitaciones/tok', roles: PUBLIC, service: ['gerentes', 'getInvitacionPublica'], args: () => ['tok'] },
   { method: 'post', path: '/api/gerentes/invitaciones/tok/aceptar', roles: ANY, service: ['gerentes', 'aceptarInvitacionAutenticado'], args: (r) => [{ token: 'tok', ...who(r), requesterEmail: `${r}@test.local` }] },
   { method: 'post', path: '/api/gerentes/invitaciones/tok/registrar', roles: PUBLIC, body: { nombre: 'Juan' }, status: 201, service: ['gerentes', 'registrarViaInvitacion'], args: () => [{ token: 'tok', datosMedico: { nombre: 'Juan' } }] },
+
+  // reportes
+  { method: 'get', path: `/api/reportes/medico?desde=${DESDE}&hasta=${HASTA}`, roles: ['medico'], service: ['reportes', 'reporteMedico'], args: (r) => [{ ...who(r), desde: DESDE, hasta: HASTA }] },
+  { method: 'get', path: `/api/reportes/gerente?desde=${DESDE}&hasta=${HASTA}&id_clinica=11&id_medico=3`, roles: ['gerente'], service: ['reportes', 'reporteGerente'], args: (r) => [{ ...who(r), desde: DESDE, hasta: HASTA, idClinica: '11', idMedico: '3' }] },
 
   // consultorios
   { method: 'get', path: '/api/consultorios/publicos', roles: PUBLIC, service: ['consultorios', 'listPublicos'], args: () => [] },

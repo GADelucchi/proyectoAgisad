@@ -6,6 +6,7 @@
 jest.mock('../../../src/db/query', () => ({ query: jest.fn(), pool: { getConnection: jest.fn() } }))
 
 const { pool } = require('../../../src/db/query')
+const { HOY_SQL } = require('../../../src/db/fechas.sql')
 const { createFakeConnection, executedSql } = require('../../helpers/fakeConnection')
 const turnosRepo = require('../../../src/modules/turnos/turnos.repository')
 const medicosRepo = require('../../../src/modules/medicos/medicos.repository')
@@ -36,12 +37,22 @@ describe('turnos.insertTurno', () => {
     await expect(turnosRepo.insertTurno(base)).resolves.toBe(500)
 
     const insert = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO turnos ('))
-    expect(insert[1]).toMatchObject({ horaInicio: '10:00', horaFin: '10:30', motivo: null, idTipoTurno: null })
+    expect(insert[1]).toMatchObject({ horaInicio: '10:00', horaFin: '10:30', motivo: null, idTipoTurno: null, origen: 'agenda' })
 
     const historial = conn.execute.mock.calls.find(([sql]) => sql.includes('turnos_historial'))
     expect(historial[1]).toEqual([500, null, 'pendiente', 9, 'Alta de turno'])
     expect(conn.commit).toHaveBeenCalled()
     expect(conn.release).toHaveBeenCalled()
+  })
+
+  it('guarda el origen pedido y cae en "agenda" ante un valor desconocido', async () => {
+    let conn = connWithExisting([])
+    await turnosRepo.insertTurno({ ...base, origen: 'paciente' })
+    expect(conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO turnos ('))[1].origen).toBe('paciente')
+
+    conn = connWithExisting([])
+    await turnosRepo.insertTurno({ ...base, origen: 'hack' })
+    expect(conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO turnos ('))[1].origen).toBe('agenda')
   })
 
   it('calcula la hora de fin con la duración pedida', async () => {
@@ -286,20 +297,80 @@ describe('admin.reactivateMembershipByUser', () => {
       adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: 'Medio', metodo: 'transferencia', monto: null })
     ).resolves.toEqual({ id_membresia: 70, estado: 'activa' })
 
+    const insert = executedSql(conn).find((s) => s.includes('INSERT INTO membresias'))
+    expect(insert).toContain('es_trial')
+    expect(insert).toContain(`'activa', ${HOY_SQL}, DATE_ADD(${HOY_SQL}, INTERVAL ? MONTH), ?, DATE_ADD(${HOY_SQL}, INTERVAL ? MONTH), 0, 0`)
+
     const pago = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO pagos_membresia'))
     expect(pago[1]).toEqual([70, 15000, 'transferencia', null])
     expect(conn.commit).toHaveBeenCalled()
   })
 
+  // Lo que devuelve el SELECT ... FOR UPDATE: la base calculada por la base de datos.
+  const vigente = { extiende_vigencia: 1, base_renovacion: '2027-01-10' }
+  const vencida = { extiende_vigencia: 0, base_renovacion: '2026-12-15' }
+
+  function updateCall(conn) {
+    return conn.execute.mock.calls.find(([sql]) => sql.includes('UPDATE membresias'))
+  }
+
   it('extiende la membresía existente con el monto informado', async () => {
-    const conn = connFor({ latest: { id_membresia: 8, id_plan: 2, plan: 'medio', monto_mensual: 10000 } })
+    const conn = connFor({ latest: { id_membresia: 8, id_plan: 2, plan: 'medio', monto_mensual: 10000, ...vigente } })
 
     await adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: null, metodo: 'manual', referenciaExterna: 'TX1', monto: 12000 })
 
-    const update = conn.execute.mock.calls.find(([sql]) => sql.includes('UPDATE membresias'))
-    expect(update[1]).toEqual([2, 'medio', 12000, 1, 1, 8])
+    // [id_plan, plan, monto, extiende, base pagado_hasta, meses, base fecha_fin, meses, id_membresia]
+    expect(updateCall(conn)[1]).toEqual([2, 'medio', 12000, 1, '2027-01-10', 1, '2027-01-10', 1, 8])
     const pago = conn.execute.mock.calls.find(([sql]) => sql.includes('INSERT INTO pagos_membresia'))
     expect(pago[1]).toEqual([8, 12000, 'manual', 'TX1'])
+  })
+
+  it('reactivar una prueba vencida la convierte en paga (es_trial = 0) y arranca hoy', async () => {
+    const conn = connFor({
+      latest: { id_membresia: 8, id_plan: 2, plan: 'medio', estado: 'activa', es_trial: 1, monto_mensual: 15000, ...vencida },
+    })
+
+    await adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: 'medio', metodo: 'transferencia', monto: 15000 })
+
+    const [sql, params] = updateCall(conn)
+    const set = sql.replace(/\s+/g, ' ')
+    expect(set).toContain('es_trial = 0')
+    expect(set).toContain("estado = 'activa'")
+    expect(params).toEqual([2, 'medio', 15000, 0, '2026-12-15', 1, '2026-12-15', 1, 8])
+    expect(conn.commit).toHaveBeenCalled()
+  })
+
+  it('pagado_hasta y fecha_fin salen de la misma base, no una de la otra', async () => {
+    const conn = connFor({ latest: { id_membresia: 8, id_plan: 2, plan: 'medio', ...vigente } })
+
+    await adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: 'medio', metodo: 'manual', monto: null })
+
+    const set = updateCall(conn)[0].replace(/\s+/g, ' ')
+    // MySQL evalúa el SET de izquierda a derecha: si fecha_fin se calculara a
+    // partir de la columna pagado_hasta, tomaría el valor ya extendido.
+    expect(set).toContain('pagado_hasta = DATE_ADD(?, INTERVAL ? MONTH)')
+    expect(set).toContain('fecha_fin = DATE_ADD(?, INTERVAL ? MONTH)')
+    expect(set).not.toMatch(/fecha_fin = DATE_ADD\(\s*CASE/)
+  })
+
+  it('sin base de renovación no actualiza nada y hace rollback', async () => {
+    const conn = connFor({ latest: { id_membresia: 8, id_plan: 2, plan: 'medio', extiende_vigencia: 0, base_renovacion: null } })
+
+    await expect(
+      adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: 'medio', metodo: 'manual', monto: null })
+    ).rejects.toThrow('No se pudo calcular la fecha de renovación')
+    expect(updateCall(conn)).toBeUndefined()
+    expect(conn.rollback).toHaveBeenCalled()
+  })
+
+  it('el SELECT calcula la base: pagado_hasta si todavía cubre hoy, si no hoy', async () => {
+    const conn = connFor({ latest: { id_membresia: 8, id_plan: 2, plan: 'medio', ...vigente } })
+    await adminRepo.reactivateMembershipByUser({ idUsuario: 1, rawPlan: 'medio', metodo: 'manual', monto: null })
+
+    const select = executedSql(conn).find((s) => s.includes('FOR UPDATE'))
+    expect(select).toContain('AS extiende_vigencia')
+    expect(select).toContain('AS base_renovacion')
+    expect(select).toContain(`m.pagado_hasta >= ${HOY_SQL} THEN m.pagado_hasta ELSE ${HOY_SQL}`)
   })
 
   it('no registra pago si no hay monto en ningún lado', async () => {

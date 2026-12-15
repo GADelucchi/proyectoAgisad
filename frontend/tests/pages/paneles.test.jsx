@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,6 +38,9 @@ vi.mock('../../src/services/consultorios.api', () => ({
     reporteUso: vi.fn(),
   },
 }))
+vi.mock('../../src/services/reportes.api', () => ({
+  reportesApi: { medico: vi.fn(), gerente: vi.fn() },
+}))
 vi.mock('../../src/services/admin.api', () => ({
   adminApi: { listUsuarios: vi.fn(), getUsuarioDetalle: vi.fn(), getFinanzas: vi.fn(), reactivateMembership: vi.fn() },
 }))
@@ -50,6 +53,7 @@ import { gerentesApi } from '../../src/services/gerentes.api'
 import { authApi } from '../../src/services/auth.api'
 import { consultoriosApi } from '../../src/services/consultorios.api'
 import { adminApi } from '../../src/services/admin.api'
+import { reportesApi } from '../../src/services/reportes.api'
 import { ApiError } from '../../src/services/apiClient'
 import PanelAsistentePage from '../../src/pages/asistente/PanelAsistentePage'
 import PanelGerentePage from '../../src/pages/gerente/PanelGerentePage'
@@ -106,6 +110,14 @@ describe('PanelAsistentePage', () => {
   })
 })
 
+const reporteVacio = {
+  periodo: { desde: '2026-12-01', hasta: '2026-12-31', dias: 31, agrupacion: 'dia' },
+  anterior: { desde: '2026-10-31', hasta: '2026-11-30', turnos: 0, atendidos: 0, ausentes: 0, cancelados: 0, online: 0 },
+  resumen: { total: 0, turnos: 0, atendidos: 0, ausentes: 0, sin_marcar: 0, proximos: 0, cancelados: 0, cancelados_paciente: 0, cancelados_clinica: 0, online: 0, agenda: 0, horas: 0, tasa_asistencia: null, tasa_cancelacion: null, porcentaje_online: null },
+  pacientes: { unicos: 0, nuevos: 0, recurrentes: 0 },
+  serie: [], por_dia_semana: [], por_hora: [], por_tipo: [], por_consultorio: [],
+}
+
 describe('PanelGerentePage', () => {
   beforeEach(() => {
     gerentesApi.listMisClinicas.mockResolvedValue([{ id_clinica: 11, nombre: 'Clínica Sur', direccion: 'Calle 1' }])
@@ -114,6 +126,7 @@ describe('PanelGerentePage', () => {
       { id_invitacion: 5, email_invitado: 'otro@x.com', clinica_nombre: 'Clínica Sur', estado: 'aceptada' },
     ])
     gerentesApi.listMedicosEquipo.mockResolvedValue([{ id_medico: 3, id_clinica: 11, nombre: 'Juan', apellido: 'Gómez', matricula: 'MP1', clinica_nombre: 'Clínica Sur' }])
+    reportesApi.gerente.mockResolvedValue({ ...reporteVacio, por_medico: [], filtros: { clinicas: [{ id_clinica: 11, nombre: 'Clínica Sur' }], medicos: [] } })
   })
 
   const renderGerente = () => renderWithProviders(<PanelGerentePage />, { usuario: usuarios.gerente })
@@ -124,6 +137,14 @@ describe('PanelGerentePage', () => {
     expect(screen.getByText('Clínica Sur', { selector: 'strong' })).toBeInTheDocument()
     expect(screen.getByText('Clínica Sur · Aceptada')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Revocar' })).toHaveLength(1)
+  })
+
+  it('incluye los reportes de sus clínicas', async () => {
+    renderGerente()
+    expect(screen.getByRole('heading', { name: 'Reportes y estadísticas' })).toBeInTheDocument()
+    expect(await screen.findByText('No hay turnos en este período.')).toBeInTheDocument()
+    expect(reportesApi.gerente).toHaveBeenCalled()
+    expect(within(screen.getByLabelText('Clínica', { selector: '#rep-clinica' })).getByRole('option', { name: 'Clínica Sur' })).toBeInTheDocument()
   })
 
   it('valida e invita a un médico', async () => {
@@ -373,6 +394,36 @@ describe('PanelAdminPage', () => {
     await userEvent.type(screen.getByPlaceholderText(/Buscar por email/), 'a')
     await userEvent.selectOptions(screen.getAllByRole('combobox')[0], 'medico')
     await waitFor(() => expect(adminApi.listUsuarios).toHaveBeenLastCalledWith({ q: 'a', rol: 'medico', suscripcion: '' }))
+  })
+
+  it('marca la membresía activa que no está vigente (prueba terminada)', async () => {
+    adminApi.listUsuarios.mockResolvedValue([
+      { ...usuariosRows[0], suscripcion_estado: 'activa', suscripcion_vigente: 0 },
+      { ...usuariosRows[1], id_usuario: 7, email: 'ok@x.com', suscripcion_estado: 'activa', suscripcion_vigente: 1 },
+    ])
+    adminApi.getUsuarioDetalle.mockResolvedValue({
+      ...detalleMedico,
+      suscripcion: { ...detalleMedico.suscripcion, estado: 'activa', vigente: false, es_trial: true, fecha_fin_trial: '01/11/2026' },
+    })
+    renderAdmin()
+    await screen.findByText('Detalle completo del usuario')
+
+    expect(screen.getByText('activa · no vigente')).toHaveClass('badge-warning')
+    const badgeActiva = screen.getAllByText('activa').find((el) => el.classList.contains('badge'))
+    expect(badgeActiva).toHaveClass('badge-success')
+    expect(screen.getByText('Vigente').nextSibling).toHaveTextContent('No')
+    expect(screen.getByText('Período de prueba').nextSibling).toHaveTextContent('Sí, hasta 01/11/2026')
+  })
+
+  it('una membresía paga y vigente no figura como prueba', async () => {
+    adminApi.getUsuarioDetalle.mockResolvedValue({
+      ...detalleMedico,
+      suscripcion: { ...detalleMedico.suscripcion, estado: 'activa', vigente: true, es_trial: false },
+    })
+    renderAdmin()
+    await screen.findByText('Detalle completo del usuario')
+    expect(screen.getByText('Vigente').nextSibling).toHaveTextContent('Sí')
+    expect(screen.getByText('Período de prueba').nextSibling).toHaveTextContent('No')
   })
 
   it('al elegir otro usuario carga su detalle', async () => {

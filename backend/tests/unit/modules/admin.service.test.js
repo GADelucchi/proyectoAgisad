@@ -53,10 +53,27 @@ describe('getUsuarioDetalle', () => {
     expect(detalle.pagos).toEqual(['findPagosByUsuario'])
   })
 
+  it('informa si la membresía está vigente y si es de prueba', async () => {
+    repo.findUsuarioBaseById.mockResolvedValue({
+      ...base, rol: 'medico', id_medico: 3,
+      membresia_es_trial: 1, membresia_fecha_fin_trial: '01/11/2026', membresia_vigente: 0,
+    })
+    const detalle = await service.getUsuarioDetalle(5)
+    expect(detalle.suscripcion).toMatchObject({ estado: 'activa', es_trial: true, fecha_fin_trial: '01/11/2026', vigente: false })
+  })
+
+  it('una membresía paga y al día figura vigente y no de prueba', async () => {
+    repo.findUsuarioBaseById.mockResolvedValue({ ...base, rol: 'medico', id_medico: 3, membresia_es_trial: '0', membresia_vigente: '1' })
+    const detalle = await service.getUsuarioDetalle(5)
+    expect(detalle.suscripcion).toMatchObject({ es_trial: false, fecha_fin_trial: null, vigente: true })
+  })
+
   it('un usuario sin membresía figura como inexistente', async () => {
     repo.findUsuarioBaseById.mockResolvedValue({ id_usuario: 5, rol: 'admin', username: 'root' })
     const detalle = await service.getUsuarioDetalle(5)
-    expect(detalle.suscripcion).toMatchObject({ estado: 'inexistente', id_membresia: null, total_a_cobrar: 0, adicionales: [] })
+    expect(detalle.suscripcion).toMatchObject({
+      estado: 'inexistente', id_membresia: null, total_a_cobrar: 0, adicionales: [], es_trial: false, vigente: false,
+    })
     expect(detalle.perfil).toEqual({ nombre: 'root' })
     expect(repo.findAdicionalesActivosByMedicoUsuario).not.toHaveBeenCalled()
   })

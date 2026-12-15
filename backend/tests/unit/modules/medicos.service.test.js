@@ -10,6 +10,19 @@ const consultoriosService = require('../../../src/modules/consultorios/consultor
 const HttpError = require('../../../src/utils/httpError')
 const service = require('../../../src/modules/medicos/medicos.service')
 
+// Las fechas de estos tests son fijas (octubre de 2026): el reloj se clava
+// antes, para que ningún horario cuente como pasado salvo donde se pide.
+const RELOJ_TESTS = new Date('2026-10-01T08:00:00')
+beforeAll(() => {
+  jest.useFakeTimers({
+    now: RELOJ_TESTS,
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  })
+})
+afterAll(() => {
+  jest.useRealTimers()
+})
+
 const yo = { requesterIdUsuario: 60, requesterRol: 'medico' }
 // 2026-10-19 es lunes (dia_semana = 1)
 const LUNES = '2026-10-19'
@@ -30,6 +43,7 @@ beforeEach(() => {
   repo.listClinicasByMedico.mockResolvedValue({ clinics: [], disponibilidad: [], disponibilidadUnica: [] })
   membresias.assertUserFeatureByUserId.mockResolvedValue({})
   membresias.assertOwnMembershipActive.mockResolvedValue({})
+  membresias.limiteDelPlan.mockImplementation(jest.requireActual('../../../src/modules/membresias/membresias.service').limiteDelPlan)
 })
 
 describe('permisos comunes de los endpoints /me', () => {
@@ -94,10 +108,10 @@ describe('getDisponibilidad', () => {
     const { slots } = await service.getDisponibilidad(args)
 
     expect(slots).toEqual([
-      { hora: '09:00:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: true },
-      { hora: '09:30:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: false },
-      { hora: '10:00:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: false },
-      { hora: '10:30:00', id_disponibilidad: 5, bloqueado: true, excede_horario: false, libre: false },
+      { hora: '09:00:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: true, pasado: false },
+      { hora: '09:30:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: false, pasado: false },
+      { hora: '10:00:00', id_disponibilidad: 5, bloqueado: false, excede_horario: false, libre: false, pasado: false },
+      { hora: '10:30:00', id_disponibilidad: 5, bloqueado: true, excede_horario: false, libre: false, pasado: false },
     ])
   })
 
@@ -318,6 +332,36 @@ describe('clínicas', () => {
     expect(centro.rangos_unicos).toEqual([{ id: 891, frecuencia: 'unica', fecha: '2026-10-25', inicio: '10:00', fin: '12:00' }])
     expect(virtualPorNombre.tipo).toBe('virtual')
     expect(virtualPorLink).toMatchObject({ tipo: 'virtual', direccion: 'https://zoom' })
+  })
+
+  describe('límite de consultorios del plan', () => {
+    const nuevo = { nombre: 'Centro', rangos: [{ dia: 'Lun', inicio: '09:00', fin: '10:00' }] }
+
+    it('con el cupo lleno no crea otro (403) y nombra el plan', async () => {
+      membresias.assertOwnMembershipActive.mockResolvedValue({ limite_consultorios: 2, plan_nombre: 'Agenda' })
+      repo.countConsultoriosPropiosActivos.mockResolvedValue(2)
+      await expect(service.createMyClinica({ ...yo, input: nuevo })).rejects.toMatchObject({
+        status: 403,
+        message: 'Tu plan (Agenda) permite hasta 2 consultorios. Eliminá uno que ya no uses o pasate a un plan superior.',
+        details: { code: 'LIMITE_CONSULTORIOS' },
+      })
+      expect(repo.countConsultoriosPropiosActivos).toHaveBeenCalledWith(3)
+      expect(repo.createClinicaWithDisponibilidad).not.toHaveBeenCalled()
+    })
+
+    it('con lugar libre lo crea', async () => {
+      membresias.assertOwnMembershipActive.mockResolvedValue({ limite_consultorios: 1 })
+      repo.countConsultoriosPropiosActivos.mockResolvedValue(0)
+      await service.createMyClinica({ ...yo, input: nuevo })
+      expect(repo.createClinicaWithDisponibilidad).toHaveBeenCalled()
+    })
+
+    it('sin límite en el plan no cuenta', async () => {
+      membresias.assertOwnMembershipActive.mockResolvedValue({ limite_consultorios: null })
+      await service.createMyClinica({ ...yo, input: nuevo })
+      expect(repo.countConsultoriosPropiosActivos).not.toHaveBeenCalled()
+      expect(repo.createClinicaWithDisponibilidad).toHaveBeenCalled()
+    })
   })
 
   it('createMyClinica exige membresía propia (no la de un gerente)', async () => {
@@ -554,6 +598,34 @@ describe('verificarHorarioDisponible', () => {
   it('un día sin agenda no tiene horarios', async () => {
     repo.findDisponibilidadByMedicoClinicaDia.mockResolvedValue([])
     await expect(pedir('09:00', 30)).rejects.toMatchObject({ details: { code: 'FUERA_DE_AGENDA' } })
+  })
+
+  describe('horarios que ya pasaron', () => {
+    beforeEach(() => {
+      jest.setSystemTime(new Date(2026, 9, 19, 9, 45)) // el mismo lunes, 9:45
+    })
+    afterEach(() => {
+      jest.setSystemTime(RELOJ_TESTS)
+    })
+
+    it('al paciente no lo deja reservar un horario que ya empezó', async () => {
+      await expect(
+        service.verificarHorarioDisponible({ idMedico: 3, idClinica: 8, fecha: LUNES, hora: '09:30', duracionMinutos: 30, permitirPasado: false })
+      ).rejects.toMatchObject({ status: 409, details: { code: 'HORARIO_PASADO' } })
+      await expect(
+        service.verificarHorarioDisponible({ idMedico: 3, idClinica: 8, fecha: LUNES, hora: '10:30', duracionMinutos: 30, permitirPasado: false })
+      ).resolves.toEqual({ duracionMinutos: 30 })
+    })
+
+    it('el profesional sí puede cargarlo desde la agenda', async () => {
+      await expect(pedir('09:00', 30)).resolves.toEqual({ duracionMinutos: 30 })
+    })
+
+    it('la grilla los marca como pasados sin cambiar libre', async () => {
+      const { slots } = await service.getDisponibilidad({ idMedico: 3, idClinica: 8, fecha: LUNES })
+      expect(slots.find((x) => x.hora === '09:30:00')).toMatchObject({ libre: true, pasado: true })
+      expect(slots.find((x) => x.hora === '10:30:00')).toMatchObject({ libre: true, pasado: false })
+    })
   })
 })
 

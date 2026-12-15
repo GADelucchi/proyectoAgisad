@@ -80,10 +80,26 @@ describe('verificarCodigo', () => {
     })
   })
 
-  it('si ya estaba verificado inicia sesión directamente', async () => {
+  // Antes devolvía una sesión sin mirar el código: con solo saber el email
+  // de una cuenta verificada se podía entrar a ella.
+  it('con el email ya verificado NO inicia sesión (no se saltea el código)', async () => {
     authRepo.findUserByEmail.mockResolvedValue({ ...user, email_verificado: 1 })
-    await expect(service.verificarCodigo({ email: 'ana@x.com', codigo: 'x' })).resolves.toEqual({ token: 't' })
+    await expect(service.verificarCodigo({ email: 'ana@x.com', codigo: 'x' })).rejects.toMatchObject({
+      status: 400,
+      message: 'El código es inválido o expiró',
+    })
+    expect(session.issueSession).not.toHaveBeenCalled()
     expect(repo.findVigente).not.toHaveBeenCalled()
+  })
+
+  it('un usuario dado de baja no puede verificar ni iniciar sesión', async () => {
+    authRepo.findUserByEmail.mockResolvedValue({ ...user, activo: 0 })
+    repo.findVigente.mockResolvedValue(vigente)
+    await expect(service.verificarCodigo({ email: 'ana@x.com', codigo: '123456' })).rejects.toMatchObject({
+      status: 400,
+      message: 'El código es inválido o expiró',
+    })
+    expect(session.issueSession).not.toHaveBeenCalled()
   })
 
   it('responde 400 sin código vigente', async () => {

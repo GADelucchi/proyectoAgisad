@@ -1,6 +1,6 @@
 const HttpError = require('../../utils/httpError')
 const medicosRepo = require('./medicos.repository')
-const { assertUserFeatureByUserId, assertOwnMembershipActive } = require('../membresias/membresias.service')
+const { assertUserFeatureByUserId, assertOwnMembershipActive, limiteDelPlan } = require('../membresias/membresias.service')
 const { validateDate } = require('../../utils/validators')
 const {
   toMinutes,
@@ -8,6 +8,7 @@ const {
   formatLocalDate,
   fechasEntre,
   armarSlots,
+  marcarPasados,
   estadoDelDia,
 } = require('../../utils/slots')
 
@@ -181,13 +182,13 @@ async function getDisponibilidad({ idMedico, idClinica, fecha, duracionMinutos =
     fecha,
     dia_semana: diaSemana,
     duracion_minutos: duraciones.duracionPedida,
-    slots: calcularSlotsMedico({
+    slots: marcarPasados(fecha, calcularSlotsMedico({
       franjas,
       extras,
       tomados,
       bloqueos: bloqueos.filter((b) => b.fecha === fecha),
       duraciones,
-    }),
+    })),
   }
 }
 
@@ -198,13 +199,16 @@ async function getDisponibilidad({ idMedico, idClinica, fecha, duracionMinutos =
  *
  * @returns {Promise<{ duracionMinutos: number }>} duración con la que se guarda el turno
  */
-async function verificarHorarioDisponible({ idMedico, idClinica, fecha, hora, duracionMinutos = null }) {
+async function verificarHorarioDisponible({ idMedico, idClinica, fecha, hora, duracionMinutos = null, permitirPasado = true }) {
   const { slots, duracion_minutos: duracion } = await getDisponibilidad({ idMedico, idClinica, fecha, duracionMinutos })
   const horaPedida = String(hora || '').slice(0, 5)
   const slot = slots.find((s) => String(s.hora).slice(0, 5) === horaPedida)
 
   if (!slot) {
     throw new HttpError(409, 'Ese horario no está dentro de la agenda del médico', { code: 'FUERA_DE_AGENDA' })
+  }
+  if (!permitirPasado && slot.pasado) {
+    throw new HttpError(409, 'Ese horario ya pasó. Elegí otro.', { code: 'HORARIO_PASADO' })
   }
   if (slot.bloqueado) {
     throw new HttpError(409, 'Ese horario está bloqueado por el médico', { code: 'HORARIO_BLOQUEADO' })
@@ -256,13 +260,13 @@ async function getResumenDisponibilidad({ idMedico, idClinica, desde, hasta, dur
 
   const dias = fechas.map((fecha) => {
     const diaSemana = getDayOfWeek(fecha)
-    const slots = calcularSlotsMedico({
+    const slots = marcarPasados(fecha, calcularSlotsMedico({
       franjas: franjasSemana.filter((f) => Number(f.dia_semana) === diaSemana),
       extras: extras.filter((e) => e.fecha === fecha),
       tomados: tomados.filter((t) => t.fecha === fecha),
       bloqueos: bloqueos.filter((b) => b.fecha === fecha),
       duraciones,
-    })
+    }))
     return { fecha, estado: estadoDelDia(slots) }
   })
 
@@ -491,8 +495,22 @@ async function createMyClinica({ input, requesterIdUsuario, requesterRol }) {
   // A diferencia del resto de las funciones (ensureTurnosFeatureForUser), crear una
   // clínica propia requiere membresía propia: un médico cubierto por un gerente no
   // puede agregar clínicas independientes de la que lo invitó.
-  await assertOwnMembershipActive(requesterIdUsuario, 'Agregar una clínica propia')
+  const membership = await assertOwnMembershipActive(requesterIdUsuario, 'Agregar una clínica propia')
   await ensureTurnosFeatureForUser(requesterIdUsuario)
+
+  const limite = limiteDelPlan(membership, 'limite_consultorios')
+  if (limite !== null) {
+    const usados = await medicosRepo.countConsultoriosPropiosActivos(Number(medico.id_medico))
+    if (usados >= limite) {
+      const cupo = limite === 1 ? '1 consultorio' : `${limite} consultorios`
+      const plan = membership.plan_nombre ? ` (${membership.plan_nombre})` : ''
+      throw new HttpError(
+        403,
+        `Tu plan${plan} permite hasta ${cupo}. Eliminá uno que ya no uses o pasate a un plan superior.`,
+        { code: 'LIMITE_CONSULTORIOS' }
+      )
+    }
+  }
 
   const nombre = String(input?.nombre || '').trim()
   const tipo = asBool(input?.tipo === 'virtual' || input?.tipo_virtual) ? 'virtual' : String(input?.tipo || 'presencial')

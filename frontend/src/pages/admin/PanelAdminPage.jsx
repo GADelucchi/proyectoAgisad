@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ShieldCheck, Users, Building2, CalendarDays, Activity } from 'lucide-react'
 import { adminApi } from '../../services/admin.api'
 import './PanelAdminPage.css'
+import { nombrePlan } from '../../utils/planes'
 
 const ROLES = ['', 'admin', 'paciente', 'medico', 'asistente', 'gerente']
 const SUSCRIPCIONES = ['', 'activa', 'cancelada', 'vencida', 'inexistente']
@@ -17,14 +18,19 @@ function formatMoney(value) {
   }).format(num)
 }
 
-function EstadoBadge({ estado }) {
-  const css = estado === 'activa'
+// `vigente` viene del backend (misma regla que usa el sistema para habilitar
+// módulos). Una membresía puede estar en estado 'activa' y no estar vigente:
+// prueba terminada o pago vencido.
+function EstadoBadge({ estado, vigente }) {
+  const activaNoVigente = estado === 'activa' && vigente !== undefined && vigente !== null && !Number(vigente)
+  const css = estado === 'activa' && !activaNoVigente
     ? 'badge-success'
-    : estado === 'cancelada' || estado === 'vencida'
+    : estado === 'cancelada' || estado === 'vencida' || activaNoVigente
       ? 'badge-warning'
       : 'badge-muted'
 
-  return <span className={`badge ${css}`}>{estado || 'inexistente'}</span>
+  const texto = activaNoVigente ? 'activa · no vigente' : (estado || 'inexistente')
+  return <span className={`badge ${css}`}>{texto}</span>
 }
 
 function KeyValue({ label, value }) {
@@ -246,7 +252,7 @@ export default function PanelAdminPage() {
                           <div className="admin-row-sub">{u.email}</div>
                         </td>
                         <td>{u.rol}</td>
-                        <td><EstadoBadge estado={u.suscripcion_estado} /></td>
+                        <td><EstadoBadge estado={u.suscripcion_estado} vigente={u.suscripcion_vigente} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -273,7 +279,14 @@ export default function PanelAdminPage() {
                 <h3>Suscripción</h3>
                 <div className="admin-kv-grid">
                   <KeyValue label="Estado" value={detalle.suscripcion.estado} />
-                  <KeyValue label="Plan" value={detalle.suscripcion.plan} />
+                  <KeyValue label="Vigente" value={detalle.suscripcion.vigente ? 'Sí' : 'No'} />
+                  <KeyValue
+                    label="Período de prueba"
+                    value={detalle.suscripcion.es_trial
+                      ? `Sí, hasta ${detalle.suscripcion.fecha_fin_trial || '—'}`
+                      : 'No'}
+                  />
+                  <KeyValue label="Plan" value={nombrePlan(detalle.suscripcion.plan)} />
                   <KeyValue label="Inicio" value={detalle.suscripcion.fecha_inicio} />
                   <KeyValue label="Fin" value={detalle.suscripcion.fecha_fin} />
                   <KeyValue label="Pagado hasta" value={detalle.suscripcion.pagado_hasta} />
@@ -309,7 +322,7 @@ export default function PanelAdminPage() {
                           onChange={(e) => setReactivateForm((prev) => ({ ...prev, plan: e.target.value }))}
                         >
                           {PLAN_OPTIONS.map((plan) => (
-                            <option key={plan || 'actual'} value={plan}>{plan || 'Mantener plan actual'}</option>
+                            <option key={plan || 'actual'} value={plan}>{plan ? `${nombrePlan(plan)} (${plan})` : 'Mantener plan actual'}</option>
                           ))}
                         </select>
                       </div>
@@ -416,7 +429,7 @@ export default function PanelAdminPage() {
                           {detalle.pagos.map((p) => (
                             <tr key={p.id_pago}>
                               <td>{p.fecha_pago}</td>
-                              <td>{p.plan || '—'}</td>
+                              <td>{p.plan ? nombrePlan(p.plan) : '—'}</td>
                               <td>{p.estado}</td>
                               <td>{formatMoney(p.monto)}</td>
                               <td>{p.metodo}</td>
@@ -495,7 +508,7 @@ export default function PanelAdminPage() {
                           <td>{m.fecha_pago}</td>
                           <td>{m.email}</td>
                           <td>{m.rol}</td>
-                          <td>{m.plan}</td>
+                          <td>{nombrePlan(m.plan)}</td>
                           <td>{m.estado}</td>
                           <td>{formatMoney(m.monto)}</td>
                           <td>{m.metodo}</td>
