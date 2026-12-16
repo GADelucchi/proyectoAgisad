@@ -628,3 +628,35 @@ describe('cancelarPorPaciente', () => {
     await expect(service.cancelarPorPaciente(args)).rejects.toMatchObject({ status: 404 })
   })
 })
+
+describe('listarBloqueosPorMedico', () => {
+  const bloqueo = { id_excepcion: 5, id_clinica: 8, fecha: '2026-12-24', hora_inicio: null, hora_fin: null }
+
+  beforeEach(() => {
+    medicosRepo.listBloqueosByMedico.mockResolvedValue([bloqueo])
+  })
+
+  it('el médico ve sus propios bloqueos', async () => {
+    const rows = await service.listarBloqueosPorMedico({ requesterIdUsuario: 60, requesterRol: 'medico' })
+    expect(rows).toEqual([bloqueo])
+    expect(medicosRepo.listBloqueosByMedico).toHaveBeenCalledWith({ idMedico: 3, idClinica: null })
+  })
+
+  it('un asistente con acceso a la agenda (aunque esté bloqueado) los puede leer', async () => {
+    accesoRepo.findPermisosAsistente.mockResolvedValueOnce({ agenda: 1, bloqueado: 1 })
+    await expect(service.listarBloqueosPorMedico({ idMedico: 3, requesterIdUsuario: 61, requesterRol: 'asistente' })).resolves.toEqual([bloqueo])
+  })
+
+  it('un asistente sin vínculo o sin permiso de agenda no los ve', async () => {
+    accesoRepo.findPermisosAsistente.mockResolvedValueOnce(null)
+    await expect(service.listarBloqueosPorMedico({ idMedico: 3, requesterIdUsuario: 61, requesterRol: 'asistente' })).rejects.toMatchObject({ status: 403 })
+
+    accesoRepo.findPermisosAsistente.mockResolvedValueOnce({ agenda: 0, bloqueado: 0 })
+    await expect(service.listarBloqueosPorMedico({ idMedico: 3, requesterIdUsuario: 61, requesterRol: 'asistente' })).rejects.toMatchObject({ status: 403 })
+    expect(medicosRepo.listBloqueosByMedico).not.toHaveBeenCalled()
+  })
+
+  it('un médico no puede ver los bloqueos de otro', async () => {
+    await expect(service.listarBloqueosPorMedico({ idMedico: 9, requesterIdUsuario: 60, requesterRol: 'medico' })).rejects.toMatchObject({ status: 403 })
+  })
+})

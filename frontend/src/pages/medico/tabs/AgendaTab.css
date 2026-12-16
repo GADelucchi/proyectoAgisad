@@ -84,6 +84,28 @@
 }
 .agenda-fecha-hoy:hover { background: var(--primary-light); color: var(--primary); }
 
+.agenda-vistas {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+.agenda-vista-btn {
+  padding: 0.35rem 0.95rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.agenda-vista-btn:hover { color: var(--primary); }
+.agenda-vista-btn.activa { background: var(--primary); color: #fff; }
+
 .agenda-vista-label {
   padding: 0.35rem 0.85rem;
   border: 1px solid var(--border);

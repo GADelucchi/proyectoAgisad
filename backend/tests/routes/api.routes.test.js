@@ -100,6 +100,7 @@ const ROUTES = [
   // turnos
   { method: 'get', path: '/api/turnos/mis?id_medico=3', roles: ['paciente'], service: ['turnos', 'listarPorPaciente'], args: (r) => [{ idMedico: '3', requesterIdUsuario: 10, requesterRol: r }] },
   { method: 'get', path: `/api/turnos/historial?id_medico=3&desde=${DESDE}&hasta=${HASTA}`, roles: ['medico', 'asistente', 'admin', 'gerente'], service: ['turnos', 'listarHistorialPorMedico'], args: (r) => [{ idMedico: '3', desde: DESDE, hasta: HASTA, ...who(r) }] },
+  { method: 'get', path: '/api/turnos/bloqueos?id_medico=3', roles: ['medico', 'asistente', 'admin', 'gerente'], service: ['turnos', 'listarBloqueosPorMedico'], args: (r) => [{ idMedico: '3', ...who(r) }] },
   { method: 'get', path: `/api/turnos?id_medico=3&desde=${DESDE}&hasta=${HASTA}`, roles: ['medico', 'asistente', 'admin', 'gerente'], service: ['turnos', 'listarPorMedico'], args: (r) => [{ idMedico: '3', desde: DESDE, hasta: HASTA, ...who(r) }] },
   { method: 'post', path: '/api/turnos', roles: ['paciente', 'asistente', 'medico', 'admin'], body: { fecha: '2026-10-19' }, status: 201, service: ['turnos', 'crearTurno'], args: (r) => [{ fecha: '2026-10-19' }, jwtUser(r)] },
   { method: 'patch', path: '/api/turnos/900/cancelar', roles: ['paciente'], body: { motivo: 'Viaje' }, service: ['turnos', 'cancelarPorPaciente'], args: (r) => [{ idTurno: '900', motivo: 'Viaje', ...who(r) }] },

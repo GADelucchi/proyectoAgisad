@@ -38,6 +38,19 @@ async function listarPorMedico(req, res, next) {
   }
 }
 
+async function listarBloqueosPorMedico(req, res, next) {
+  try {
+    const payload = await turnosService.listarBloqueosPorMedico({
+      idMedico: req.query.id_medico,
+      requesterIdUsuario: req.user?.idUsuario,
+      requesterRol: req.user?.rol,
+    })
+    res.json(payload)
+  } catch (err) {
+    next(err)
+  }
+}
+
 async function listarHistorialPorMedico(req, res, next) {
   try {
     const payload = await turnosService.listarHistorialPorMedico({
@@ -85,6 +98,7 @@ module.exports = {
   cambiarEstado,
   listarPorMedico,
   listarHistorialPorMedico,
+  listarBloqueosPorMedico,
   listarMisTurnos,
   cancelarPropio,
 }

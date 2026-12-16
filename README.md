@@ -182,6 +182,7 @@ Todas las rutas cuelgan de `/api`. Entre paréntesis, los roles permitidos; "JWT
 
 - `GET /mis` (paciente)
 - `GET /?id_medico=&desde=&hasta=` · `GET /historial` (médico, asistente, admin, gerente)
+- `GET /bloqueos?id_medico=` (médico, asistente, admin, gerente) — bloqueos de horario del médico, para que la agenda de su asistente o gerente los muestre (el asistente necesita el permiso Agenda; puede leer aunque esté bloqueado)
 - `POST /` (paciente, asistente, médico, admin)
 - `PATCH /:id_turno/cancelar` (paciente)
 - `PATCH /:id_turno/estado` (médico, asistente, admin)

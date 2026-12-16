@@ -16,7 +16,7 @@ export const PASOS_MEDICO = [
     id: 'pestanas',
     target: 'pestanas',
     titulo: 'Tu panel',
-    texto: 'Todo se organiza en estas pestañas: Agenda (los turnos del día), Recetas, Configuración, Pacientes, Historial y Reportes.',
+    texto: 'Todo se organiza en estas pestañas: Agenda (por día, semana o mes), Recetas, Configuración, Pacientes, Historial y Reportes.',
   },
   {
     id: 'consultorios',
@@ -69,7 +69,7 @@ export const PASOS_MEDICO = [
     target: 'contenido',
     soloConTurnos: true,
     titulo: 'Tu agenda',
-    texto: 'La vista del día. En un horario libre tocá "+ Agendar" para dar un turno a mano o "Bloquear" para cerrarlo. En cada turno marcás "Asistio", "No asistio" o "Cancelar".',
+    texto: 'Arranca en el día: en un horario libre tocá "+ Agendar" o "Bloquear", y en cada turno marcás "Asistio", "No asistio" o "Cancelar". Arriba a la derecha pasás a Semana (franjas de colores por horario) o a Mes (cuántos turnos tenés cada día).',
   },
   {
     id: 'final',

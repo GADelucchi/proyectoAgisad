@@ -11,7 +11,7 @@ vi.mock('../../src/services/medicos.api', () => ({
     getMyTurnosConfig: vi.fn(),
   },
 }))
-vi.mock('../../src/services/turnos.api', () => ({ turnosApi: { listarPorMedico: vi.fn() } }))
+vi.mock('../../src/services/turnos.api', () => ({ turnosApi: { listarPorMedico: vi.fn(), listarBloqueos: vi.fn() } }))
 vi.mock('../../src/services/pacientes.api', () => ({ pacientesApi: { list: vi.fn(), listarObrasSociales: vi.fn() } }))
 vi.mock('../../src/services/gerentes.api', () => ({
   gerentesApi: {
@@ -77,6 +77,7 @@ describe('PanelAsistentePage', () => {
     medicosApi.listClinicasByMedico.mockResolvedValue([])
     medicosApi.getTurnosConfigByMedico.mockResolvedValue({})
     turnosApi.listarPorMedico.mockResolvedValue([])
+    turnosApi.listarBloqueos.mockResolvedValue([])
   })
 
   const renderAsistente = () => renderWithProviders(<PanelAsistentePage />, { usuario: usuarios.asistente })

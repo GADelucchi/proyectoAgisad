@@ -26,6 +26,8 @@ export const turnosApi = {
     }
     return api.get(`/turnos?${qs.toString()}`)
   },
+  // Bloqueos del médico para la agenda de su asistente o gerente.
+  listarBloqueos: ({ idMedico }) => api.get(`/turnos/bloqueos?id_medico=${encodeURIComponent(idMedico)}`),
   listarHistorialPorMedico: async ({ idMedico, desde, hasta }) => {
     const qs = new URLSearchParams({
       desde: String(desde),

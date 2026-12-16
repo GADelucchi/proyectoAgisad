@@ -1,0 +1,206 @@
+/* Colores de estado de las vistas Semana y Mes (mismo criterio que la vista diaria). */
+.agenda-estado--libre {
+  background: color-mix(in oklab, var(--success) 22%, var(--surface-raised));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--success) 65%, transparent);
+}
+.agenda-estado--dado { background: var(--primary); }
+.agenda-estado--asistio { background: var(--success); }
+.agenda-estado--ausente { background: var(--error); }
+/* Rayado: el bloqueo no se distingue solo por el color. */
+.agenda-estado--bloqueado {
+  background: repeating-linear-gradient(135deg, var(--warning) 0 2px, color-mix(in oklab, var(--warning) 22%, var(--surface-raised)) 2px 5px);
+  box-shadow: inset 0 0 0 1px var(--warning);
+}
+
+.agenda-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.agenda-leyenda li { display: flex; align-items: center; gap: 0.4rem; }
+.agenda-leyenda-muestra { flex: none; width: 1.3rem; height: 0.5rem; border-radius: 3px; }
+.agenda-leyenda-muestra.chica { width: 0.55rem; height: 0.55rem; }
+
+.agenda-vista-ayuda {
+  margin-top: 0.7rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* ---------- Mes ---------- */
+.agenda-mes-totales {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.agenda-mes-totales .agenda-vista-ayuda { margin: 0; }
+.agenda-mes-totales-titulo { font-weight: 700; color: var(--text-primary); }
+.agenda-chip {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.agenda-mes-grilla {
+  display: grid;
+  grid-template-columns: 4.2rem repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.agenda-mes-dianombre {
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.agenda-mes-semana {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.agenda-mes-semana-num { font-weight: 700; }
+.agenda-mes-semana:hover { background: var(--primary-light); color: var(--primary); border-color: var(--primary); }
+
+.agenda-mes-dia {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.15rem;
+  min-height: 7rem;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.agenda-mes-dia:hover { border-color: var(--primary); box-shadow: 0 4px 14px color-mix(in oklab, var(--primary) 18%, transparent); }
+.agenda-mes-dia.fuera { background: var(--surface); }
+.agenda-mes-dia.fuera .agenda-mes-dia-num { color: var(--text-muted); font-weight: 500; }
+.agenda-mes-dia.hoy { border: 2px solid var(--primary); }
+.agenda-mes-dia-num {
+  align-self: flex-start;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  margin-bottom: 0.15rem;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.agenda-mes-dia.hoy .agenda-mes-dia-num { background: var(--primary); color: #fff; }
+.agenda-mes-no-atiende { font-size: 0.72rem; color: var(--text-muted); }
+.agenda-mes-conteo {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  color: var(--text-secondary);
+}
+.agenda-mes-conteo strong { color: var(--text-primary); }
+
+/* ---------- Semana ---------- */
+.agenda-semana-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.agenda-semana-grilla {
+  min-width: 640px;
+  display: grid;
+  grid-template-columns: 4rem repeat(7, minmax(0, 1fr));
+  padding-bottom: 0.6rem;
+}
+.agenda-semana-esquina { border-bottom: 1px solid var(--border); }
+.agenda-semana-cab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.05rem;
+  padding: 0.55rem 0.3rem;
+  margin-bottom: 0.6rem;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.agenda-semana-cab:hover { background: var(--primary-light); }
+.agenda-semana-cab.hoy { background: var(--primary-light); }
+.agenda-semana-cab-dia { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); }
+.agenda-semana-cab-num { font-size: 1.15rem; font-weight: 800; }
+.agenda-semana-cab.hoy .agenda-semana-cab-num { color: var(--primary); }
+.agenda-semana-cab-resumen { font-size: 0.68rem; color: var(--text-secondary); text-align: center; }
+
+.agenda-semana-eje { position: relative; }
+.agenda-semana-eje span {
+  position: absolute;
+  right: 0.5rem;
+  transform: translateY(-50%);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.agenda-semana-eje span.primera { transform: none; }
+
+.agenda-semana-col {
+  position: relative;
+  border-left: 1px solid var(--border);
+  background-image: linear-gradient(var(--border) 1px, transparent 1px);
+}
+.agenda-semana-col.hoy { background-color: color-mix(in oklab, var(--primary-light) 45%, transparent); }
+
+.agenda-franja {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.agenda-franja:hover { outline: 2px solid var(--text-primary); outline-offset: 1px; z-index: 2; }
+
+.agenda-semana-ahora {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  z-index: 3;
+  pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .agenda-mes-grilla { grid-template-columns: 2.6rem repeat(7, minmax(0, 1fr)); gap: 0.2rem; }
+  .agenda-mes-semana > span:not(.agenda-mes-semana-num), .agenda-mes-semana svg { display: none; }
+  .agenda-mes-dia { min-height: 4.6rem; padding: 0.25rem; }
+  .agenda-mes-dia .agenda-mes-conteo-label { display: none; }
+}

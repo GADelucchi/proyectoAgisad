@@ -38,7 +38,7 @@ vi.mock('../../src/services/pacientes.api', () => ({
   },
 }))
 vi.mock('../../src/services/turnos.api', () => ({
-  turnosApi: { listarPorMedico: vi.fn(), listarHistorialPorMedico: vi.fn(), cambiarEstado: vi.fn(), crear: vi.fn() },
+  turnosApi: { listarPorMedico: vi.fn(), listarBloqueos: vi.fn(), listarHistorialPorMedico: vi.fn(), cambiarEstado: vi.fn(), crear: vi.fn() },
 }))
 vi.mock('../../src/services/asistentes.api', () => ({
   asistentesApi: { listByMedico: vi.fn(), patchPermisos: vi.fn() },
@@ -122,6 +122,7 @@ beforeEach(() => {
   medicosApi.listMyBloqueos.mockResolvedValue([])
   medicosApi.getMyTurnosConfig.mockResolvedValue({ duracion_turno_estandar: 30, tipos_turno: [] })
   turnosApi.listarPorMedico.mockResolvedValue([])
+  turnosApi.listarBloqueos.mockResolvedValue([])
   pacientesApi.list.mockResolvedValue([pacienteAna])
   pacientesApi.listarObrasSociales.mockResolvedValue([{ id_obra_social: 2, nombre: 'OSDE' }])
   notificacionesApi.getPreferencias.mockResolvedValue([])
@@ -283,6 +284,119 @@ describe('AgendaTab', () => {
     medicosApi.listMyClinicas.mockResolvedValue([])
     renderMedico(<AgendaTab />)
     expect(await screen.findByText(/No hay consultorios cargados/)).toBeInTheDocument()
+  })
+})
+
+describe('AgendaTab: vistas Semana y Mes', () => {
+  // Octubre 2026: el consultorio atiende los lunes (5, 12, 19 y 26) de 9 a 11.
+  const turnosOctubre = [
+    turnoAna,
+    { ...turnoAna, id_turno: 901, fecha_iso: '2026-10-12', hora: '09:00', hora_fin: '09:30', estado: 'completado' },
+    { ...turnoAna, id_turno: 902, fecha_iso: '2026-10-12', hora: '09:30', hora_fin: '10:00', estado: 'ausente', paciente_nombre: 'Luis', paciente_apellido: 'Gil' },
+    { ...turnoAna, id_turno: 903, fecha_iso: '2026-10-05', hora: '09:00', hora_fin: '09:30', estado: 'cancelado_paciente' },
+  ]
+  const diaDelMes = (nombre) => screen.getByRole('button', { name: new RegExp(`^${nombre}`) })
+
+  beforeEach(() => {
+    turnosApi.listarPorMedico.mockResolvedValue(turnosOctubre)
+    medicosApi.listMyBloqueos.mockResolvedValue([{ id_clinica: 8, fecha: '2026-10-26', hora_inicio: null, hora_fin: null }])
+  })
+
+  it('arranca en la vista diaria', async () => {
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    expect(screen.getByRole('button', { name: 'Día' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Mes' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('el mes pide la grilla entera y cuenta libres, dados, asistieron, ausentes y bloqueados por día', async () => {
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    await userEvent.click(screen.getByRole('button', { name: 'Mes' }))
+
+    await waitFor(() => expect(turnosApi.listarPorMedico).toHaveBeenLastCalledWith({ desde: '2026-09-28', hasta: '2026-11-01' }))
+    expect(await screen.findByRole('button', { name: 'Octubre 2026' })).toBeInTheDocument()
+    await waitFor(() => expect(diaDelMes('Lunes 19 de octubre')).toHaveAccessibleName('Lunes 19 de octubre: 2 libres, 1 dado. Abrir vista diaria'))
+    expect(diaDelMes('Lunes 12 de octubre')).toHaveAccessibleName('Lunes 12 de octubre: 2 libres, 1 asistió, 1 no asistió. Abrir vista diaria')
+    // El turno cancelado no ocupa: el 5 queda con los 4 horarios libres.
+    expect(diaDelMes('Lunes 5 de octubre')).toHaveAccessibleName('Lunes 5 de octubre: 4 libres. Abrir vista diaria')
+    await waitFor(() => expect(diaDelMes('Lunes 26 de octubre')).toHaveAccessibleName('Lunes 26 de octubre: 4 bloqueados. Abrir vista diaria'))
+    expect(diaDelMes('Martes 20 de octubre')).toHaveAccessibleName('Martes 20 de octubre: no atiende. Abrir vista diaria')
+    expect(within(diaDelMes('Martes 20 de octubre')).getByText('No atiende')).toBeInTheDocument()
+
+    const totales = screen.getByText('En octubre:').parentElement
+    expect(totales).toHaveTextContent('8 libres')
+    expect(totales).toHaveTextContent('1 dado')
+    expect(totales).toHaveTextContent('1 asistió')
+    expect(totales).toHaveTextContent('1 no asistió')
+    expect(totales).toHaveTextContent('4 bloqueados')
+  })
+
+  it('un día del mes abre la vista diaria de ese día', async () => {
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    await userEvent.click(screen.getByRole('button', { name: 'Mes' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Lunes 12 de octubre/ }))
+
+    expect(await screen.findByRole('button', { name: '12/10/2026' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Día' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(turnosApi.listarPorMedico).toHaveBeenLastCalledWith({ desde: '2026-10-12', hasta: '2026-10-12' }))
+  })
+
+  it('la columna de la semana abre la vista semanal con franjas por estado y horas de referencia', async () => {
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    await userEvent.click(screen.getByRole('button', { name: 'Mes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ver la semana del 12 de octubre al 18 de octubre' }))
+
+    expect(await screen.findByRole('button', { name: '12 oct – 18 oct 2026' })).toBeInTheDocument()
+    await waitFor(() => expect(turnosApi.listarPorMedico).toHaveBeenLastCalledWith({ desde: '2026-10-12', hasta: '2026-10-18' }))
+    expect(await screen.findByRole('button', { name: 'Lun 12/10 · 09:00–09:30 · Asistió · Paz Ana' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lun 12/10 · 09:30–10:00 · No asistió · Gil Luis' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lun 12/10 · 10:00–10:30 · Libre' })).toBeInTheDocument()
+    // Solo el horario de atención: de 9 a 11.
+    expect(screen.getByText('09:00 h')).toBeInTheDocument()
+    expect(screen.getByText('10:00 h')).toBeInTheDocument()
+    expect(screen.queryByText('00:00 h')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Martes 13: no atiende/ })).toHaveTextContent('No atiende')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Lun 12/10 · 10:00–10:30 · Libre' }))
+    expect(await screen.findByRole('button', { name: '12/10/2026' })).toBeInTheDocument()
+  })
+
+  it('las flechas avanzan de a una semana y el turno de 1 hora se dibuja entero', async () => {
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    await userEvent.click(screen.getByRole('button', { name: 'Semana' }))
+    await waitFor(() => expect(turnosApi.listarPorMedico).toHaveBeenLastCalledWith({ desde: '2026-10-19', hasta: '2026-10-25' }))
+    expect(await screen.findByRole('button', { name: 'Lun 19/10 · 09:00–10:00 · Turno dado · Paz Ana' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }))
+    await waitFor(() => expect(turnosApi.listarPorMedico).toHaveBeenLastCalledWith({ desde: '2026-10-26', hasta: '2026-11-01' }))
+    expect(await screen.findByRole('button', { name: 'Lun 26/10 · 09:00–09:30 · Bloqueado' })).toBeInTheDocument()
+  })
+
+  it('con dos consultorios, cada uno tiene su carril en la semana', async () => {
+    medicosApi.listMyClinicas.mockResolvedValue([consultorio, { ...consultorio, id: 9, nombre: 'Sur', rangos: [{ frecuencia: 'semanal', dias: ['Mar'], inicio: '15:00', fin: '16:00' }] }])
+    renderMedico(<AgendaTab />)
+    await screen.findByText('Centro')
+    await userEvent.click(screen.getByRole('button', { name: 'Semana' }))
+
+    expect(await screen.findByRole('button', { name: 'Mar 20/10 · 15:00–15:30 · Libre · Sur' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lun 19/10 · 09:00–10:00 · Turno dado · Paz Ana · Centro' })).toBeInTheDocument()
+    expect(screen.getByText(/Cada consultorio tiene su carril/)).toBeInTheDocument()
+  })
+
+  it('la agenda del asistente también muestra los bloqueos del médico', async () => {
+    medicosApi.listClinicasByMedico.mockResolvedValue([consultorio])
+    medicosApi.getTurnosConfigByMedico.mockResolvedValue({ duracion_turno_estandar: 30 })
+    turnosApi.listarPorMedico.mockResolvedValue([])
+    turnosApi.listarBloqueos.mockResolvedValue([{ id_clinica: 8, fecha: '2026-10-19', hora_inicio: '10:30', hora_fin: '11:00' }])
+    renderWithProviders(<AgendaTab doctorId={3} readOnly />, { usuario: usuarios.asistente })
+
+    expect(await within(await waitFor(() => slot('10:30'))).findByText('Bloqueado')).toBeInTheDocument()
+    expect(turnosApi.listarBloqueos).toHaveBeenCalledWith({ idMedico: 3 })
+    expect(medicosApi.listMyBloqueos).not.toHaveBeenCalled()
   })
 })
 

@@ -6,110 +6,35 @@ import { pacientesApi } from '../../../services/pacientes.api'
 import SmartDateInput from '../../../components/ui/SmartDateInput'
 import { turnosApi } from '../../../services/turnos.api'
 import { formatDateDdMmYyyy, formatTime24h } from '../../../utils/dateFormat'
+import {
+  agruparBloqueos,
+  agruparTurnosPorFecha,
+  buildSlotsForDate,
+  fechaStr,
+  horaKey,
+  inicioSemana,
+  MESES,
+  rangoGrillaMes,
+  resolverSlot as resolverSlotCompartido,
+  startOfDay,
+  sumarDias,
+  sumarMinutos,
+  toMinutes,
+} from '../../../utils/agendaSlots'
+import AgendaMes from './agenda/AgendaMes'
+import AgendaSemana from './agenda/AgendaSemana'
 import './AgendaTab.css'
 
-function pad(n) { return String(n).padStart(2, '0') }
-function fechaStr(d) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}` }
+const VISTAS = [
+  { id: 'dia', label: 'Día' },
+  { id: 'semana', label: 'Semana' },
+  { id: 'mes', label: 'Mes' },
+]
 
-function startOfDay(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
-}
+const PERIODO = { dia: 'Día', semana: 'Semana', mes: 'Mes' }
 
-function getDayIndex(date) {
-  const day = date.getDay()
-  return day === 0 ? 6 : day - 1
-}
-
-function sortSlots(slots) {
-  return [...(Array.isArray(slots) ? slots : [])].sort((a, b) => String(a.hora).localeCompare(String(b.hora)))
-}
-
-function toMinutes(value) {
-  const [hours, minutes] = String(value || '').slice(0, 5).split(':').map(Number)
-  return (hours * 60) + minutes
-}
-
-function toTime(minutes) {
-  const hours = String(Math.floor(minutes / 60)).padStart(2, '0')
-  const mins = String(minutes % 60).padStart(2, '0')
-  return `${hours}:${mins}:00`
-}
-
-function horaKey(value) {
-  return String(value || '').slice(0, 5)
-}
-
-function sumarMinutos(hora, minutos = 30) {
-  const base = toMinutes(hora)
-  return toTime(base + minutos).slice(0, 5)
-}
-
-/** Rangos del día unidos cuando se pisan o son contiguos (9-11 y 11-13 es atención continua). */
-function unirRangos(ranges) {
-  const intervalos = ranges
-    .map((r) => ({ inicio: toMinutes(r.inicio || r.desde), fin: toMinutes(r.fin || r.hasta) }))
-    .filter((i) => Number.isFinite(i.inicio) && Number.isFinite(i.fin) && i.fin > i.inicio)
-    .sort((a, b) => a.inicio - b.inicio)
-
-  const unidos = []
-  for (const intervalo of intervalos) {
-    const ultimo = unidos[unidos.length - 1]
-    if (ultimo && intervalo.inicio <= ultimo.fin) ultimo.fin = Math.max(ultimo.fin, intervalo.fin)
-    else unidos.push({ ...intervalo })
-  }
-  return unidos
-}
-
-function buildSlotsForDate(consultorio, date, duracionEstandar = 30) {
-  const iso = fechaStr(date)
-  const slots = []
-  const dayIndex = getDayIndex(date)
-  const dayLabel = ['Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab', 'Dom'][dayIndex]
-
-  const weeklyRanges = Array.isArray(consultorio?.rangos)
-    ? consultorio.rangos.filter((rango) => {
-        if (rango?.frecuencia !== 'semanal') return false
-        if (Array.isArray(rango?.dias) && rango.dias.length > 0) return rango.dias.includes(dayLabel)
-        return rango?.dia === dayLabel
-      })
-    : []
-
-  const uniqueRanges = Array.isArray(consultorio?.rangos_unicos)
-    ? consultorio.rangos_unicos.filter((rango) => String(rango?.fecha || '').slice(0, 10) === iso)
-    : []
-
-  const ranges = [...weeklyRanges, ...uniqueRanges]
-  const atencion = unirRangos(ranges)
-
-  for (const rango of ranges) {
-    const start = toMinutes(rango.inicio || rango.desde)
-    const end = toMinutes(rango.fin || rango.hasta)
-    const duration = Number(rango.duracion) > 0 ? Number(rango.duracion) : duracionEstandar
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue
-
-    for (let minute = start; minute + duration <= end; minute += duration) {
-      slots.push({
-        hora: toTime(minute),
-        duracion: duration,
-        // Hasta cuándo atiende sin cortes desde este slot: un tipo de turno más
-        // largo que eso no se puede agendar acá (el backend también lo rechaza).
-        finAtencion: atencion.find((i) => minute >= i.inicio && minute < i.fin)?.fin ?? end,
-      })
-    }
-  }
-
-  return sortSlots(slots)
-}
-
-// La duración real del turno vive en hora_fin; 30 min es el fallback histórico.
-function rangoTurno(turno) {
-  const inicio = toMinutes(turno.hora)
-  const fin = turno.hora_fin ? toMinutes(turno.hora_fin) : inicio + 30
-  return { inicio, fin: fin > inicio ? fin : inicio + 30 }
-}
-
-function seSuperpone(a, b) {
-  return a.inicio < b.fin && b.inicio < a.fin
+function mesCorto(date) {
+  return MESES[date.getMonth()].slice(0, 3)
 }
 
 function estadoLabel(estado) {
@@ -141,16 +66,13 @@ function nombrePaciente(p) {
   return `${p?.apellido || ''} ${p?.nombre || ''}`.trim() || 'Paciente'
 }
 
-function ocupaSlot(estado) {
-  return estado !== 'cancelado_clinica' && estado !== 'cancelado_paciente'
-}
-
 export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) {
   const { usuario } = useAuth()
   const isSelfMedico = !doctorId && usuario?.rol === 'medico'
   const ownerDoctorId = doctorId || null
   const [consultorios, setConsultorios] = useState([])
   const [fecha, setFecha] = useState(new Date())
+  const [vista, setVista] = useState('dia')
   const [turnos, setTurnos] = useState([])
   const [bloqueos, setBloqueos] = useState([])
   const [mensajeAccion, setMensajeAccion] = useState('')
@@ -189,12 +111,24 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
     }
   }, [ownerDoctorId, isSelfMedico])
 
+  // Día pide un día; Semana, de lunes a domingo; Mes, la grilla entera (semanas completas).
+  const { desde, hasta } = useMemo(() => {
+    if (vista === 'semana') {
+      const lunes = inicioSemana(fecha)
+      return { desde: fechaStr(lunes), hasta: fechaStr(sumarDias(lunes, 6)) }
+    }
+    if (vista === 'mes') {
+      const grilla = rangoGrillaMes(fecha)
+      return { desde: fechaStr(grilla.desde), hasta: fechaStr(grilla.hasta) }
+    }
+    const dia = fechaStr(fecha)
+    return { desde: dia, hasta: dia }
+  }, [vista, fecha])
+
   useEffect(() => {
     if (!ownerDoctorId && !isSelfMedico) return
 
     let cancelled = false
-    const desde = fechaStr(fecha)
-    const hasta = fechaStr(fecha)
 
     const turnosReq = ownerDoctorId
       ? turnosApi.listarPorMedico({ idMedico: ownerDoctorId, desde, hasta })
@@ -211,16 +145,20 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
     return () => {
       cancelled = true
     }
-  }, [ownerDoctorId, isSelfMedico, fecha, recargarTurnos])
+  }, [ownerDoctorId, isSelfMedico, desde, hasta, recargarTurnos])
 
   useEffect(() => {
-    if (!isSelfMedico || readOnly) {
-      setBloqueos([])
-      return
-    }
+    // El médico lee los suyos; asistentes y gerentes, los del médico que ven,
+    // para que un horario bloqueado no les aparezca como libre.
+    const request = isSelfMedico && !readOnly
+      ? medicosApi.listMyBloqueos()
+      : ownerDoctorId
+        ? turnosApi.listarBloqueos({ idMedico: ownerDoctorId })
+        : null
+    if (!request) return
 
     let cancelled = false
-    medicosApi.listMyBloqueos()
+    request
       .then((rows) => {
         if (!cancelled) setBloqueos(Array.isArray(rows) ? rows : [])
       })
@@ -231,7 +169,7 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
     return () => {
       cancelled = true
     }
-  }, [isSelfMedico, readOnly])
+  }, [isSelfMedico, readOnly, ownerDoctorId])
 
   useEffect(() => {
     if (!ownerDoctorId && !isSelfMedico) return
@@ -255,11 +193,19 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
     }
   }, [ownerDoctorId, isSelfMedico])
 
-  function moverDia(n) {
-    const d = new Date(fecha)
-    d.setDate(d.getDate() + n)
-    setFecha(d)
+  /** Las flechas avanzan un día, una semana o un mes según la vista. */
+  function mover(n) {
+    if (vista === 'semana') setFecha(sumarDias(fecha, 7 * n))
+    else if (vista === 'mes') setFecha(new Date(fecha.getFullYear(), fecha.getMonth() + n, 1))
+    else setFecha(sumarDias(fecha, n))
     setSlotAgendando(null)
+  }
+
+  function abrirVista(nuevaVista, nuevaFecha = fecha) {
+    setVista(nuevaVista)
+    setFecha(nuevaFecha)
+    setSlotAgendando(null)
+    setEditandoFecha(false)
   }
 
   /** Salta a una fecha concreta (YYYY-MM-DD) escrita a mano o elegida del calendario. */
@@ -286,7 +232,18 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
       .slice(0, 8)
   }, [pacientes, busquedaPaciente])
 
-  const fechaLabel = formatDateDdMmYyyy(fecha)
+  const fechaLabel = useMemo(() => {
+    if (vista === 'semana') {
+      const lunes = inicioSemana(fecha)
+      const domingo = sumarDias(lunes, 6)
+      return `${lunes.getDate()} ${mesCorto(lunes)} – ${domingo.getDate()} ${mesCorto(domingo)} ${domingo.getFullYear()}`
+    }
+    if (vista === 'mes') {
+      const mes = MESES[fecha.getMonth()]
+      return `${mes[0].toUpperCase()}${mes.slice(1)} ${fecha.getFullYear()}`
+    }
+    return formatDateDdMmYyyy(fecha)
+  }, [vista, fecha])
   const slotsByClinica = useMemo(() => {
     const map = {}
     for (const consultorio of consultorios) {
@@ -295,60 +252,19 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
     return map
   }, [consultorios, fecha, duracionEstandar])
 
-  const turnosDelDia = useMemo(() => {
-    const map = {}
-    for (const t of turnos) {
-      const fechaKey = t.fecha_iso || t.fecha
-      if (!fechaKey || !ocupaSlot(t.estado)) continue
-      const byDate = map[fechaKey] || []
-      byDate.push(t)
-      map[fechaKey] = byDate
-    }
-    return map
-  }, [turnos])
+  const turnosDelDia = useMemo(() => agruparTurnosPorFecha(turnos), [turnos])
+  const bloqueosByClinicaAndDate = useMemo(() => agruparBloqueos(bloqueos), [bloqueos])
 
-  const bloqueosByClinicaAndDate = useMemo(() => {
-    const map = {}
-    for (const b of bloqueos) {
-      const fechaKey = String(b.fecha || '').slice(0, 10)
-      if (!fechaKey || !b.id_clinica) continue
-      const byClinica = map[b.id_clinica] || {}
-      const byDate = byClinica[fechaKey] || []
-      byDate.push(b)
-      byClinica[fechaKey] = byDate
-      map[b.id_clinica] = byClinica
-    }
-    return map
-  }, [bloqueos])
-
-  /**
-   * Un slot se ocupa si su rango pisa el de un turno, aunque el turno arranque en otro slot
-   * o esté agendado en otra clínica (el médico no puede estar en dos lugares a la vez).
-   */
-  const resolverSlot = useCallback(({ slot, idClinica, fechaIso }) => {
-    const rango = { inicio: toMinutes(slot.hora), fin: toMinutes(slot.hora) + (slot.duracion || 30) }
-
-    const superpuestos = (turnosDelDia[fechaIso] || []).filter((t) => seSuperpone(rango, rangoTurno(t)))
-    const propio = superpuestos.find((t) => Number(t.id_clinica) === Number(idClinica))
-
-    if (propio) {
-      const arrancaAca = horaKey(propio.hora) === horaKey(slot.hora)
-      return { tipo: arrancaAca ? 'turno' : 'continuacion', turno: propio }
-    }
-
-    if (superpuestos.length > 0) {
-      return { tipo: 'otra-clinica', turno: superpuestos[0] }
-    }
-
-    const bloqueado = (bloqueosByClinicaAndDate[idClinica]?.[fechaIso] || []).some((b) => {
-      const desde = String(b.hora_inicio || '').slice(0, 5)
-      const hasta = String(b.hora_fin || '').slice(0, 5)
-      if (!desde || !hasta) return true
-      return seSuperpone(rango, { inicio: toMinutes(desde), fin: toMinutes(hasta) })
-    })
-
-    return { tipo: bloqueado ? 'bloqueado' : 'libre' }
-  }, [turnosDelDia, bloqueosByClinicaAndDate])
+  const resolverSlot = useCallback(
+    ({ slot, idClinica, fechaIso }) => resolverSlotCompartido({
+      slot,
+      idClinica,
+      fechaIso,
+      turnosPorFecha: turnosDelDia,
+      bloqueosPorClinica: bloqueosByClinicaAndDate,
+    }),
+    [turnosDelDia, bloqueosByClinicaAndDate]
+  )
 
   const resumenDia = useMemo(() => {
     const fechaIso = fechaStr(fecha)
@@ -520,7 +436,7 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
       {/* Controles */}
       <div className="agenda-controls">
         <div className="agenda-nav">
-          <button className="agenda-nav-btn" onClick={() => moverDia(-1)}><ChevronLeft size={16} /></button>
+          <button className="agenda-nav-btn" onClick={() => mover(-1)} aria-label={`${PERIODO[vista]} anterior`}><ChevronLeft size={16} /></button>
 
           {editandoFecha ? (
             <div className="agenda-fecha-editor">
@@ -555,7 +471,6 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
             <button
               type="button"
               className="agenda-fecha-label"
-              style={{ textTransform: 'capitalize' }}
               onClick={() => setEditandoFecha(true)}
               title="Clickeá para escribir la fecha o abrir el calendario"
             >
@@ -563,237 +478,274 @@ export default function AgendaTab({ doctorId, readOnly = false, onResumenDia }) 
             </button>
           )}
 
-          <button className="agenda-nav-btn" onClick={() => moverDia(1)}><ChevronRight size={16} /></button>
+          <button className="agenda-nav-btn" onClick={() => mover(1)} aria-label={`${PERIODO[vista]} siguiente`}><ChevronRight size={16} /></button>
         </div>
-        <div className="agenda-vista-label">Vista diaria</div>
+        <div className="agenda-vistas" role="group" aria-label="Vista de la agenda">
+          {VISTAS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              className={`agenda-vista-btn${vista === v.id ? ' activa' : ''}`}
+              aria-pressed={vista === v.id}
+              onClick={() => abrirVista(v.id)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="agenda-columnas">
-        {consultorios.map((c) => {
-          const key = fechaStr(fecha)
-          const slotsDia = slotsByClinica[c.id] || []
-          const estadoPorSlot = slotsDia.map((slot) => resolverSlot({ slot, idClinica: c.id, fechaIso: key }))
-          const libres = estadoPorSlot.filter((s) => s.tipo === 'libre').length
+      {vista === 'semana' && (
+        <AgendaSemana
+          fecha={fecha}
+          consultorios={consultorios}
+          duracionEstandar={duracionEstandar}
+          turnosPorFecha={turnosDelDia}
+          bloqueosPorClinica={bloqueosByClinicaAndDate}
+          onAbrirDia={(d) => abrirVista('dia', d)}
+        />
+      )}
 
-          return (
-            <div key={c.id} className="agenda-columna surface-raised">
-              <div className="agenda-col-header">
-                <span>{c.nombre}</span>
-                <span className="agenda-col-sub">{`${libres} libres`}</span>
-              </div>
+      {vista === 'mes' && (
+        <AgendaMes
+          fecha={fecha}
+          consultorios={consultorios}
+          duracionEstandar={duracionEstandar}
+          turnosPorFecha={turnosDelDia}
+          bloqueosPorClinica={bloqueosByClinicaAndDate}
+          onAbrirDia={(d) => abrirVista('dia', d)}
+          onAbrirSemana={(d) => abrirVista('semana', d)}
+        />
+      )}
 
-              {slotsDia.length === 0 && <p className="agenda-no-trabaja">Sin horarios configurados para este día.</p>}
+      {vista === 'dia' && (
+        <div className="agenda-columnas">
+          {consultorios.map((c) => {
+            const key = fechaStr(fecha)
+            const slotsDia = slotsByClinica[c.id] || []
+            const estadoPorSlot = slotsDia.map((slot) => resolverSlot({ slot, idClinica: c.id, fechaIso: key }))
+            const libres = estadoPorSlot.filter((s) => s.tipo === 'libre').length
 
-              {slotsDia.map((slot, index) => {
-                const { tipo, turno } = estadoPorSlot[index]
-                const claseSlot = tipo === 'libre'
-                  ? 'libre'
-                  : tipo === 'bloqueado'
-                    ? 'bloqueado'
-                    : tipo === 'otra-clinica'
-                      ? 'ocupado externo'
-                      : `ocupado ${claseEstadoTurno(turno?.estado)}`.trim()
-                const marcado = claseEstadoTurno(turno?.estado)
+            return (
+              <div key={c.id} className="agenda-columna surface-raised">
+                <div className="agenda-col-header">
+                  <span>{c.nombre}</span>
+                  <span className="agenda-col-sub">{`${libres} libres`}</span>
+                </div>
 
-                return (
-                  <div key={`${c.id}-${key}-${slot.hora}`} className={`agenda-slot ${claseSlot}`}>
-                    <span className="agenda-slot-hora">{formatTime24h(slot.hora)}</span>
-                    <div className="agenda-slot-turno">
-                      {tipo === 'turno' ? (
-                        <>
-                          <div>
-                            <span className="badge badge-primary" style={{ marginRight: 6 }}>
-                              {turno.tipo_turno_nombre || turno.motivo || 'Consulta'}
-                            </span>
-                            {!marcado && (
-                              <span className="badge badge-warning" style={{ marginRight: 6 }}>{estadoLabel(turno.estado)}</span>
+                {slotsDia.length === 0 && <p className="agenda-no-trabaja">Sin horarios configurados para este día.</p>}
+
+                {slotsDia.map((slot, index) => {
+                  const { tipo, turno } = estadoPorSlot[index]
+                  const claseSlot = tipo === 'libre'
+                    ? 'libre'
+                    : tipo === 'bloqueado'
+                      ? 'bloqueado'
+                      : tipo === 'otra-clinica'
+                        ? 'ocupado externo'
+                        : `ocupado ${claseEstadoTurno(turno?.estado)}`.trim()
+                  const marcado = claseEstadoTurno(turno?.estado)
+
+                  return (
+                    <div key={`${c.id}-${key}-${slot.hora}`} className={`agenda-slot ${claseSlot}`}>
+                      <span className="agenda-slot-hora">{formatTime24h(slot.hora)}</span>
+                      <div className="agenda-slot-turno">
+                        {tipo === 'turno' ? (
+                          <>
+                            <div>
+                              <span className="badge badge-primary" style={{ marginRight: 6 }}>
+                                {turno.tipo_turno_nombre || turno.motivo || 'Consulta'}
+                              </span>
+                              {!marcado && (
+                                <span className="badge badge-warning" style={{ marginRight: 6 }}>{estadoLabel(turno.estado)}</span>
+                              )}
+                              <span className="agenda-paciente">{`${turno.paciente_nombre} ${turno.paciente_apellido}`}</span>
+                            </div>
+                            {turno.hora_fin && (
+                              <span className="agenda-slot-detalle">{`Hasta ${formatTime24h(turno.hora_fin)}`}</span>
                             )}
-                            <span className="agenda-paciente">{`${turno.paciente_nombre} ${turno.paciente_apellido}`}</span>
-                          </div>
-                          {turno.hora_fin && (
-                            <span className="agenda-slot-detalle">{`Hasta ${formatTime24h(turno.hora_fin)}`}</span>
-                          )}
-                          {!readOnly && (
-                            <div className="agenda-slot-acciones">
-                              <button
-                                className={`agenda-accion-btn asistio ${marcado === 'asistio' ? 'marcado' : ''}`}
-                                disabled={marcado === 'asistio'}
-                                onClick={() => marcarEstado(turno.id_turno, 'completado')}
-                              >
-                                Asistio
-                              </button>
-                              <button
-                                className={`agenda-accion-btn no-asistio ${marcado === 'ausente' ? 'marcado' : ''}`}
-                                disabled={marcado === 'ausente'}
-                                onClick={() => marcarEstado(turno.id_turno, 'ausente')}
-                              >
-                                No asistio
-                              </button>
-                              <button className="agenda-accion-btn cancelar" onClick={() => marcarEstado(turno.id_turno, 'cancelado_clinica')}>Cancelar</button>
-                            </div>
-                          )}
-                        </>
-                      ) : tipo === 'continuacion' ? (
-                        <div className="agenda-slot-libre">
-                          <span className="agenda-slot-libre-texto">
-                            {`Continúa: ${turno.paciente_nombre} ${turno.paciente_apellido}`}
-                          </span>
-                          <span className="badge badge-muted">{`Desde ${formatTime24h(turno.hora)}`}</span>
-                        </div>
-                      ) : tipo === 'otra-clinica' ? (
-                        <div className="agenda-slot-libre">
-                          <span className="agenda-slot-libre-texto">
-                            {`Ocupado en ${turno.clinica_nombre || 'otro consultorio'}`}
-                          </span>
-                          <span className="badge badge-warning">No disponible</span>
-                        </div>
-                      ) : tipo === 'bloqueado' ? (
-                        <div className="agenda-slot-libre">
-                          <span className="agenda-slot-libre-texto">Bloqueado</span>
-                          <span className="badge badge-warning">No disponible</span>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="agenda-slot-libre">
-                            <span className="agenda-slot-libre-texto">Libre</span>
-                            <div className="agenda-slot-acciones">
-                              {!readOnly && isSelfMedico ? (
-                                <>
-                                  <button
-                                    className="agenda-accion-btn agendar"
-                                    onClick={() => abrirAgendar({ idClinica: c.id, fechaIso: key, hora: slot.hora, duracion: slot.duracion, finAtencion: slot.finAtencion })}
-                                  >
-                                    + Agendar
-                                  </button>
-                                  <button
-                                    className="agenda-accion-btn bloquear"
-                                    onClick={() => bloquearHorario({ idClinica: c.id, fechaIso: key, hora: slot.hora, duracion: slot.duracion })}
-                                  >
-                                    Bloquear
-                                  </button>
-                                </>
-                              ) : (
-                                <span className="badge badge-muted">Vacio</span>
-                              )}
-                            </div>
-                          </div>
-
-                          {slotAgendando
-                            && slotAgendando.idClinica === c.id
-                            && slotAgendando.fechaIso === key
-                            && slotAgendando.hora === horaKey(slot.hora) && (
-                            <form className="agenda-agendar-form" onSubmit={agendarTurno}>
-                              {pacienteSeleccionado ? (
-                                <div className="agenda-paciente-elegido">
-                                  <span>
-                                    <strong>{nombrePaciente(pacienteSeleccionado)}</strong>
-                                    {pacienteSeleccionado.dni ? ` · DNI ${pacienteSeleccionado.dni}` : ''}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="agenda-fecha-hoy"
-                                    onClick={() => {
-                                      setFormTurno({ ...formTurno, id_paciente: '' })
-                                      setBusquedaPaciente('')
-                                    }}
-                                  >
-                                    Cambiar
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="agenda-buscar-paciente">
-                                  <div className="agenda-buscar-fila">
-                                    <input
-                                      className="form-input"
-                                      placeholder="Buscar por nombre, apellido o DNI..."
-                                      value={busquedaPaciente}
-                                      onChange={(e) => setBusquedaPaciente(e.target.value)}
-                                      autoComplete="off"
-                                    />
-                                    <button type="button" className="agenda-nuevo-paciente-btn" onClick={abrirAltaPaciente}>
-                                      <UserPlus size={13} /> Nuevo paciente
-                                    </button>
-                                  </div>
-
-                                  {busquedaPaciente.trim().length > 0 && (
-                                    <ul className="agenda-resultados">
-                                      {pacientesFiltrados.length === 0 && (
-                                        <li className="agenda-resultado-vacio">
-                                          Sin resultados. Podés crearlo con “Nuevo paciente”.
-                                        </li>
-                                      )}
-                                      {pacientesFiltrados.map((p) => (
-                                        <li key={p.id_paciente}>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setFormTurno({ ...formTurno, id_paciente: String(p.id_paciente) })
-                                              setBusquedaPaciente('')
-                                            }}
-                                          >
-                                            {nombrePaciente(p)}
-                                            <span className="agenda-resultado-dni">DNI {p.dni || '-'}</span>
-                                          </button>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              )}
-
-                              {tiposTurno.length > 0 && (
-                                <select
-                                  className="form-select"
-                                  value={formTurno.id_tipo_turno}
-                                  onChange={(e) => setFormTurno({ ...formTurno, id_tipo_turno: e.target.value })}
-                                >
-                                  <option value="">Tipo de turno (opcional)</option>
-                                  {tiposTurno.map((t) => {
-                                    const noEntra = toMinutes(slotAgendando.hora) + Number(t.duracion_minutos) > slotAgendando.finAtencion
-                                    return (
-                                      <option key={t.id_tipo_turno} value={String(t.id_tipo_turno)} disabled={noEntra}>
-                                        {`${t.nombre} · ${t.duracion_minutos} min${noEntra ? ' (no entra antes del cierre)' : ''}`}
-                                      </option>
-                                    )
-                                  })}
-                                </select>
-                              )}
-
-                              <input
-                                className="form-input"
-                                placeholder="Motivo (opcional)"
-                                value={formTurno.motivo}
-                                onChange={(e) => setFormTurno({ ...formTurno, motivo: e.target.value })}
-                              />
+                            {!readOnly && (
                               <div className="agenda-slot-acciones">
                                 <button
-                                  className="agenda-accion-btn asistio"
-                                  type="submit"
-                                  disabled={guardandoTurno || !formTurno.id_paciente}
+                                  className={`agenda-accion-btn asistio ${marcado === 'asistio' ? 'marcado' : ''}`}
+                                  disabled={marcado === 'asistio'}
+                                  onClick={() => marcarEstado(turno.id_turno, 'completado')}
                                 >
-                                  {guardandoTurno ? 'Agendando...' : 'Confirmar'}
+                                  Asistio
                                 </button>
-                                <button className="agenda-accion-btn cancelar" type="button" onClick={() => setSlotAgendando(null)}>
-                                  Cancelar
+                                <button
+                                  className={`agenda-accion-btn no-asistio ${marcado === 'ausente' ? 'marcado' : ''}`}
+                                  disabled={marcado === 'ausente'}
+                                  onClick={() => marcarEstado(turno.id_turno, 'ausente')}
+                                >
+                                  No asistio
                                 </button>
+                                <button className="agenda-accion-btn cancelar" onClick={() => marcarEstado(turno.id_turno, 'cancelado_clinica')}>Cancelar</button>
                               </div>
-                            </form>
-                          )}
-                        </>
-                      )}
+                            )}
+                          </>
+                        ) : tipo === 'continuacion' ? (
+                          <div className="agenda-slot-libre">
+                            <span className="agenda-slot-libre-texto">
+                              {`Continúa: ${turno.paciente_nombre} ${turno.paciente_apellido}`}
+                            </span>
+                            <span className="badge badge-muted">{`Desde ${formatTime24h(turno.hora)}`}</span>
+                          </div>
+                        ) : tipo === 'otra-clinica' ? (
+                          <div className="agenda-slot-libre">
+                            <span className="agenda-slot-libre-texto">
+                              {`Ocupado en ${turno.clinica_nombre || 'otro consultorio'}`}
+                            </span>
+                            <span className="badge badge-warning">No disponible</span>
+                          </div>
+                        ) : tipo === 'bloqueado' ? (
+                          <div className="agenda-slot-libre">
+                            <span className="agenda-slot-libre-texto">Bloqueado</span>
+                            <span className="badge badge-warning">No disponible</span>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="agenda-slot-libre">
+                              <span className="agenda-slot-libre-texto">Libre</span>
+                              <div className="agenda-slot-acciones">
+                                {!readOnly && isSelfMedico ? (
+                                  <>
+                                    <button
+                                      className="agenda-accion-btn agendar"
+                                      onClick={() => abrirAgendar({ idClinica: c.id, fechaIso: key, hora: slot.hora, duracion: slot.duracion, finAtencion: slot.finAtencion })}
+                                    >
+                                      + Agendar
+                                    </button>
+                                    <button
+                                      className="agenda-accion-btn bloquear"
+                                      onClick={() => bloquearHorario({ idClinica: c.id, fechaIso: key, hora: slot.hora, duracion: slot.duracion })}
+                                    >
+                                      Bloquear
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="badge badge-muted">Vacio</span>
+                                )}
+                              </div>
+                            </div>
+
+                            {slotAgendando
+                              && slotAgendando.idClinica === c.id
+                              && slotAgendando.fechaIso === key
+                              && slotAgendando.hora === horaKey(slot.hora) && (
+                              <form className="agenda-agendar-form" onSubmit={agendarTurno}>
+                                {pacienteSeleccionado ? (
+                                  <div className="agenda-paciente-elegido">
+                                    <span>
+                                      <strong>{nombrePaciente(pacienteSeleccionado)}</strong>
+                                      {pacienteSeleccionado.dni ? ` · DNI ${pacienteSeleccionado.dni}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="agenda-fecha-hoy"
+                                      onClick={() => {
+                                        setFormTurno({ ...formTurno, id_paciente: '' })
+                                        setBusquedaPaciente('')
+                                      }}
+                                    >
+                                      Cambiar
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="agenda-buscar-paciente">
+                                    <div className="agenda-buscar-fila">
+                                      <input
+                                        className="form-input"
+                                        placeholder="Buscar por nombre, apellido o DNI..."
+                                        value={busquedaPaciente}
+                                        onChange={(e) => setBusquedaPaciente(e.target.value)}
+                                        autoComplete="off"
+                                      />
+                                      <button type="button" className="agenda-nuevo-paciente-btn" onClick={abrirAltaPaciente}>
+                                        <UserPlus size={13} /> Nuevo paciente
+                                      </button>
+                                    </div>
+
+                                    {busquedaPaciente.trim().length > 0 && (
+                                      <ul className="agenda-resultados">
+                                        {pacientesFiltrados.length === 0 && (
+                                          <li className="agenda-resultado-vacio">
+                                            Sin resultados. Podés crearlo con “Nuevo paciente”.
+                                          </li>
+                                        )}
+                                        {pacientesFiltrados.map((p) => (
+                                          <li key={p.id_paciente}>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setFormTurno({ ...formTurno, id_paciente: String(p.id_paciente) })
+                                                setBusquedaPaciente('')
+                                              }}
+                                            >
+                                              {nombrePaciente(p)}
+                                              <span className="agenda-resultado-dni">DNI {p.dni || '-'}</span>
+                                            </button>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                )}
+
+                                {tiposTurno.length > 0 && (
+                                  <select
+                                    className="form-select"
+                                    value={formTurno.id_tipo_turno}
+                                    onChange={(e) => setFormTurno({ ...formTurno, id_tipo_turno: e.target.value })}
+                                  >
+                                    <option value="">Tipo de turno (opcional)</option>
+                                    {tiposTurno.map((t) => {
+                                      const noEntra = toMinutes(slotAgendando.hora) + Number(t.duracion_minutos) > slotAgendando.finAtencion
+                                      return (
+                                        <option key={t.id_tipo_turno} value={String(t.id_tipo_turno)} disabled={noEntra}>
+                                          {`${t.nombre} · ${t.duracion_minutos} min${noEntra ? ' (no entra antes del cierre)' : ''}`}
+                                        </option>
+                                      )
+                                    })}
+                                  </select>
+                                )}
+
+                                <input
+                                  className="form-input"
+                                  placeholder="Motivo (opcional)"
+                                  value={formTurno.motivo}
+                                  onChange={(e) => setFormTurno({ ...formTurno, motivo: e.target.value })}
+                                />
+                                <div className="agenda-slot-acciones">
+                                  <button
+                                    className="agenda-accion-btn asistio"
+                                    type="submit"
+                                    disabled={guardandoTurno || !formTurno.id_paciente}
+                                  >
+                                    {guardandoTurno ? 'Agendando...' : 'Confirmar'}
+                                  </button>
+                                  <button className="agenda-accion-btn cancelar" type="button" onClick={() => setSlotAgendando(null)}>
+                                    Cancelar
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
+            )
+          })}
+          {consultorios.length === 0 && (
+            <div className="agenda-columna surface-raised">
+              <p className="agenda-no-trabaja">No hay consultorios cargados. Agregalos desde Configuracion para ver agenda.</p>
             </div>
-          )
-        })}
-        {consultorios.length === 0 && (
-          <div className="agenda-columna surface-raised">
-            <p className="agenda-no-trabaja">No hay consultorios cargados. Agregalos desde Configuracion para ver agenda.</p>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {mensajeAccion && <p className="agenda-mensaje-accion">{mensajeAccion}</p>}
 
       {altaPaciente && (

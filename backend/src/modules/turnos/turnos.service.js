@@ -430,6 +430,22 @@ async function listarPorMedico({ idMedico, desde, hasta, requesterIdUsuario, req
   return turnosRepo.listTurnosByMedicoRange({ idMedico: resolvedIdMedico, desde, hasta })
 }
 
+/**
+ * Bloqueos de horario del médico, para que la agenda de un asistente o gerente
+ * los muestre igual que la del médico (si no, aparecerían como libres).
+ */
+async function listarBloqueosPorMedico({ idMedico, requesterIdUsuario, requesterRol }) {
+  const resolvedIdMedico = await acceso.resolverMedicoAccesible({
+    idMedico,
+    requesterIdUsuario,
+    requesterRol,
+    permiso: 'agenda',
+    permitirBloqueado: true,
+  })
+
+  return medicosRepo.listBloqueosByMedico({ idMedico: resolvedIdMedico, idClinica: null })
+}
+
 async function listarHistorialPorMedico({ idMedico, desde, hasta, requesterIdUsuario, requesterRol }) {
   if (!desde || !hasta) {
     throw new HttpError(400, 'desde y hasta son obligatorios')
@@ -519,6 +535,7 @@ module.exports = {
   cambiarEstado,
   listarPorMedico,
   listarHistorialPorMedico,
+  listarBloqueosPorMedico,
   listarPorPaciente,
   cancelarPorPaciente,
 }
